@@ -102,8 +102,8 @@ without `--scope` gets `session.list,session.attach,connection.list,screen` and 
 ### 4. Start the server
 
 ~~~powershell
-fairyfly mcp --http --tls --mcp-host mcp.example.com --mcp-port 8443    # HTTPS, read-only guard mode
-fairyfly mcp --http --tls --mcp-host mcp.example.com --allow-write      # write mode: gui_element_fill etc. for tokens that allow it
+fairyfly mcp --http --tls --mcp-host mcp.example.com --mcp-port 8443    # HTTPS, write mode (the default since 2026.12) for tokens that allow it
+fairyfly mcp --http --tls --mcp-host mcp.example.com --read-only        # read-only guard mode for every token
 fairyfly mcp --http                                                     # dev: plain HTTP on 127.0.0.1:8383
 ~~~
 
@@ -122,7 +122,7 @@ Relevant options (see `fairyfly mcp --help`):
 | `--allow-ip CIDR,...` | server-level client allow-list; loopback is exempt by default; empty = any |
 | `--allow-ip-include-loopback` | require loopback callers to match a nonempty `--allow-ip` list too; YAML: `server.allow_ip_include_loopback: true` |
 | `--insecure-http` | allow plain HTTP on a non-loopback host (flag-only, dangerous) |
-| `--allow-write`, `--read-only` | server mode; a token can only narrow it; `FAIRYFLY_READ_ONLY=1` is a hard cap |
+| `--read-only` (`--allow-write`: no effect, write mode is the default) | server mode; a token can only narrow it; `FAIRYFLY_READ_ONLY=1` is a hard cap |
 | `--allowed-hosts`, `--cors-origin` | extra accepted Host values, accepted browser Origins (default: none, any Origin is refused with 403) |
 | `--sse` / `--no-sse` | SSE streaming on `tools/call` (default on) |
 | `--tools FAMILIES` | expose only these tool families |
@@ -449,7 +449,8 @@ a refusal has `"isError":true` and text `ERROR SCOPE_DENIED: ...`.
 - **Diagnostics**: `fairyfly mcp doctor [--output json]` (read-only, never elevated; exit 1 on a failed check)
   with stable check ids and a remedy for each failure. The `tokens` check reports "unknown / not checked"; use
   `mcp token list` directly.
-- **Mode switch**: the tray toggles read-only/write at run time; otherwise restart with or without `--allow-write`.
+- **Mode switch**: the tray toggles read-only/write at run time and remembers it for its next start (tray setting
+  `mcp_read_only`); otherwise restart with or without `--read-only`.
 
 ## Troubleshooting
 
@@ -468,7 +469,7 @@ a refusal has `"isError":true` and text `ERROR SCOPE_DENIED: ...`.
 | TLS handshake fails, "protocol version" / negotiated below TLS 1.2 | the client or the machine's Schannel policy only offers TLS 1.0/1.1; enable TLS 1.2 on the older side; `mcp setup` verify and `mcp doctor` (`tls_handshake`) report the negotiated protocol |
 | Client cannot resolve the host name | DNS or hosts entry for the certificate's name is missing on the client; use the name given to `mcp setup --hostname`, or add a hosts entry |
 | Tool error `SCOPE_DENIED` | the token lacks the tool's family; create a token with that `--scope` |
-| `READ_ONLY` | the token is read-only; `TOOL_UNAVAILABLE_READ_ONLY` / `READ_ONLY_REFUSED`: the server is in read-only mode, restart with `--allow-write` if intended |
+| `READ_ONLY` | the token is read-only; `TOOL_UNAVAILABLE_READ_ONLY` / `READ_ONLY_REFUSED`: the server was switched to read-only (`--read-only`, `mode.read_only`, the tray's "Read-only mode" or `FAIRYFLY_READ_ONLY=1`), switch it back if intended |
 | `TCODE_DENIED` | transaction not in the token's `--tcode`; the same code blocks typing into the command field, `gui_menu_select`, navigating keys (F3, F12, ...) and clicks on the Save button `tbar[0]/btn[11]` or a menu bar item (`mbar`) unless the token was created with `--allow-navigation`, and every screen call after a result carried `tcode_left_allowlist` until an allowed `gui_transaction_start` succeeds |
 | `INPUT_SCREEN_DENIED` / `INPUT_TARGET_DENIED` / `INPUT_NOT_ALLOWED` | a token with `--allow-selection-input` typed outside the initial screen of its transaction (start it again with `gui_transaction_start`), into a grid cell, the command field or a password/credential field, or has no T-code allowlist |
 | `SYSTEM_UNKNOWN` / `SYSTEM_DENIED` | a token with `--system` needs a target whose system is known (an open session; a launch needs the entry name in the token's `--connections` list as well, see docs/MCP.md; otherwise start it on the desktop and attach); or wrong system. `CONNECTION_DENIED`: the connection name is not in the token's `--connections` |

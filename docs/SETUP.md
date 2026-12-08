@@ -20,7 +20,7 @@ Nothing has to be installed in the SAP system, and fairyfly needs no runtime (no
 **Installer (per user).** Releases from 2026-10 on also carry `fairyfly.msi`. It installs to
 `%LOCALAPPDATA%\Programs\fairyfly` without administrator rights, adds that folder to your `PATH` and adds a Start-menu
 entry "fairyfly": the cloud link tray (`fairyfly link run --tray`, see [LINK.md](LINK.md#tray)). On an unpaired desktop its
-menu offers *Pair with the fairyfly cloud...*; *Start local MCP server* starts the MCP tray as well. Uninstall it under Settings -> Apps. For software distribution, deploy it in the user context
+menu offers *Pair with the fairyfly cloud...*, a window with the QR code to scan with your phone; *Start local MCP server* starts the MCP tray as well. Uninstall it under Settings -> Apps. For software distribution, deploy it in the user context
 (for example Intune "user"); the package itself writes no HKLM values (Windows Installer keeps its own product
 registration and the Apps entry). On Windows Server, non-administrators can install it only when the policy
 *Turn off Windows Installer* is set to *Never* (`HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer`,
@@ -99,6 +99,21 @@ scripting profile parameters for the supported combinations with per-user script
 4. Uncheck **Notify when a script attaches to SAP GUI** and **Notify when a script opens a connection**. Otherwise
    SAP GUI shows a confirmation popup that blocks the agent.
 
+**The fairyfly tray does this for you.** When the link tray or the MCP tray starts, and when a call fails with
+`NO_SESSIONS`, `SAP_LOGON_NOT_RUNNING` (SAP Logon runs but offers no scripting), `SAP_STARTUP_NOT_READY` or
+`SESSION_NOT_READY`, fairyfly reads these options and, if scripting is off or a warning is on, asks: "Turn on SAP GUI
+Scripting for your Windows user and switch off the two warnings?" **Yes** writes, for your Windows user only and without
+administrator rights, `UserScripting = 1`, `WarnOnAttach = 0` and `WarnOnConnection = 0` under
+`HKEY_CURRENT_USER\Software\SAP\SAPGUI Front\SAP Frontend Server\Security` (only the values that need it; values
+that are missing count as SAP's default, warnings on). Restart SAP Logon afterwards. **No** (or no answer within 45
+seconds) changes nothing; a No at a tray start is remembered (tray setting `sap_scripting_offer_declined`) and not
+asked again at later starts, a failing call still asks once per process. fairyfly never writes `HKEY_LOCAL_MACHINE`:
+when IT switched scripting off there (`UserScripting = 0`, also under `WOW6432Node`), the dialog says that IT must
+allow it. The Microsoft Store build cannot change SAP GUI's options (its registry writes stay in the package,
+[MSIX.md](MSIX.md)): it shows the steps above instead. If **Enable scripting** stays greyed out, or SAP still refuses
+scripts, the SAP server does not allow scripting: see [On the SAP system](#on-the-sap-system-administrator). Source:
+SAP GUI Scripting Security Guide.
+
 When SAP GUI Security asks whether a connection may be opened, allow it (or adjust the rule under **Options >
 Security > Security Settings**). Until it is allowed, `session launch` returns `SAP_GUI_SECURITY_PROMPT`.
 
@@ -116,7 +131,7 @@ the open connections. It changes nothing. Every warning or failure comes with a 
 | Finding | Fix |
 |---|---|
 | SAP Logon is not running (`com_engine`) | Start SAP Logon. A fairyfly that is already running (link tray, MCP server) finds it at its next call; no restart needed |
-| Client scripting disabled, or notification popups enabled | [In SAP GUI](#in-sap-gui-each-windows-machine) |
+| Client scripting disabled, or notification popups enabled | The tray offers to fix it, or [In SAP GUI](#in-sap-gui-each-windows-machine) |
 | Scripting disabled on the server (`sapgui/user_scripting`) | [On the SAP system](#on-the-sap-system-administrator) |
 | No active SAP connections | Log on in SAP Logon, or use `fairyfly session launch` (step 4) |
 | Not an interactive desktop | Run fairyfly in the logged-on user's desktop, not as a service or scheduled task without a desktop |
@@ -155,8 +170,10 @@ On the same machine, register fairyfly as an MCP server, for example in Claude C
 claude mcp add fairyfly -- C:\Tools\fairyfly\fairyfly.exe mcp
 ~~~
 
-The server starts read-only. Claude Desktop, project configuration files, write mode and the tool list are in
-[MCP.md](MCP.md). For an agent on another machine, follow [MCP_REMOTE.md](MCP_REMOTE.md).
+The server starts in write mode (since 2026.12; add `--read-only` for a read-only server). When the agent needs SAP
+and no session is open, fairyfly starts and logs on to the default SAP system by itself; in the trays a window asks
+the first time for the SAP system and your SAP logon details ([MCP.md](MCP.md#on-demand-startup)). Claude Desktop,
+project configuration files, the read-only guard and the tool list are in [MCP.md](MCP.md). For an agent on another machine, follow [MCP_REMOTE.md](MCP_REMOTE.md).
 
 ## Desktop session
 

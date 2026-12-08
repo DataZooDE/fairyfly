@@ -5,13 +5,13 @@
 .DESCRIPTION
   Two real blocking situations on this desktop, each answered at the call deadline (--call-timeout-ms 15000):
 
-    server 1: mcp --allow-write --call-timeout-ms 15000                       (automatic SAP startup OFF)
+    server 1: mcp --no-sap-startup --call-timeout-ms 15000                    (automatic SAP startup OFF)
       server_stall.answer            SE37 test of ENQUE_SLEEP (45 s): F8 blocks in SAP; at the deadline
                                      SAP_SERVER_NOT_RESPONDING (SAP GUI still reacts), saplogon.exe keeps its PID
       server_stall.recovers          once the server step ends, calls work again
       frozen.no_permission           saplogon.exe suspended: SAP_GUI_NOT_RESPONDING, restart.reason
                                      SAP_AUTOSTART_DISABLED, saplogon.exe keeps its PID (resumed afterwards)
-    server 2: mcp --allow-write --allow-sap-startup --call-timeout-ms 15000   (automatic SAP startup ON)
+    server 2: mcp --call-timeout-ms 15000                                     (automatic SAP startup ON, the default)
       frozen.restarted               saplogon.exe suspended: SAP_GUI_RESTARTED, the suspended saplogon.exe is gone
       frozen.session_prepared        the next call prepares the default session again (new saplogon.exe PID)
 
@@ -122,7 +122,7 @@ function Assert-That($Condition, [string]$Message) { if (-not $Condition) { thro
 $s1 = $null; $s2 = $null; $script:suspended = 0
 try {
     if ((Get-SapLogonPids).Count -ne 1) { Write-Host 'exactly one saplogon.exe must run'; exit 2 }
-    $s1 = Start-Server 'mcp --allow-write --call-timeout-ms 15000'
+    $s1 = Start-Server 'mcp --no-sap-startup --call-timeout-ms 15000'
     if ((Get-Text (Invoke-Tool $s1 'gui_session_list')) -notmatch 'ses\[0\]') { Write-Host 'no SAP session'; exit 2 }
 
     Check 'server_stall.answer' {
@@ -157,7 +157,7 @@ try {
     }
     Stop-Server $s1; $s1 = $null
 
-    $s2 = Start-Server 'mcp --allow-write --allow-sap-startup --call-timeout-ms 15000'
+    $s2 = Start-Server 'mcp --call-timeout-ms 15000'
     [void](Invoke-Tool $s2 'gui_session_list')   # the watch needs to know which SAP Logon entries are open
     $script:frozenPid = 0
     Check 'frozen.restarted' {

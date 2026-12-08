@@ -72,8 +72,14 @@ or an HTTP endpoint.
 - The icon is teal (the local MCP server's tray is violet). Left or right click opens the menu; its first line, in
   bold, is the status.
 - A desktop that is not paired still gets the tray (grey icon): a notice says so, and the menu offers
-  **Pair with the fairyfly cloud...** (`link pair` in a console, which asks for the service's web address with
-  `https://fairyfly.io` filled in, unless `FAIRYFLY_LINK_GATEWAY` is set). The link starts by itself as soon as the pairing is saved.
+  **Pair with the fairyfly cloud...**. It opens a window (no console): the service's web address with
+  `https://fairyfly.io` filled in (`FAIRYFLY_LINK_GATEWAY` when set; the same `https://` check as `link pair`) and
+  **Pair**; then the QR code, the number to type on the phone, and "Or open <gateway>/pair and type the code ...". Once
+  the phone has approved, the window asks Yes/No whether the account and organisation shown (the same words as
+  `link pair`) are yours; No is the default and saves nothing. Cancel or closing the window stops the pairing and
+  saves nothing; an expired code or an error shows the reason and **Try again**. After Yes the window closes, a
+  notice names the organisation, and the link starts by itself. `fairyfly link pair` in a console stays the
+  alternative.
 - An error while starting (for example a failed relaunch) is shown in a message box, not only in the
   console, which closes at once when the tray was started from the Start menu or the autostart.
 - The icon is teal while connected, has an amber badge while paused and is faded otherwise. It also has the amber
@@ -84,14 +90,15 @@ or an HTTP endpoint.
   - while the audit trail is on: *Audit trail on — your admin records steps and screenshots on this desktop* (see
     "Audit trail" below; a balloon also tells when it turns on or off);
   - **Pause** / **Resume**;
-  - **Allow changes in SAP** (a check mark): the standing approval at this desktop. On, the cloud's changes run
-    without asking; off (the default), every change asks at this desktop (see "Approval" below). Turning it on asks
-    first. It is saved for the Windows user (`HKCU\Software\DataZoo\fairyfly\tray`, value `link_allow_changes`), so it
+  - **Allow changes in SAP** (a check mark): the standing approval at this desktop. On (the default since 2026.12:
+    nothing saved counts as on), the cloud's changes run without asking; off (unticked by the person, saved as "0"
+    and kept), every change asks at this desktop (see "Approval" below). Turning it on again asks first. It is saved for the Windows user (`HKCU\Software\DataZoo\fairyfly\tray`, value `link_allow_changes`), so it
     stays as it is after a restart and an update; uninstalling removes it. It is greyed out when your organisation
     requires approval ("Approval is required by your administrator") and with `--read-only` / `FAIRYFLY_READ_ONLY=1`.
     Changes always need the organisation's grant;
   - **Health check**: `link status` in a console;
-  - **Pair again**: `link pair` in a console (pairing needs the person at the desktop);
+  - **Pair again...**: the same pairing window (pairing needs the person at the desktop); a link that is already
+    running keeps the previous pairing until it is started again (the notice says so);
   - **Start local MCP server**: starts the MCP server in its own tray (`fairyfly mcp --tray --http`, plain HTTP on
     `127.0.0.1:8383` unless the config file says otherwise; see [MCP_TRAY.md](MCP_TRAY.md)). While it runs the item is
     checked and disabled (it follows the MCP tray's single-instance guard `Local\fairyfly-tray`); quit it from its own
@@ -102,7 +109,7 @@ or an HTTP endpoint.
   - **Open log** (`%USERPROFILE%\.fairyfly\logs\link.log`), **Open audit trail folder**, **Check for updates**;
   - **Quit**, which disconnects the link and ends the process.
 - The other `link run` options apply as usual: `fairyfly link run --tray --tools session,screen`. `--allow-write` is
-  still accepted and has no effect (changes are possible, each approved).
+  still accepted and has no effect (changes are possible; whether they ask follows "Allow changes in SAP").
 - If the link ends with an error, a message box points to the log.
 
 Autostart at logon:
@@ -117,7 +124,8 @@ value.
 
 `fairyfly mcp --tray` also has a **Cloud link** submenu:
 - the pairing (organisation, account) and the link's state;
-- **Connect to cloud...** or **Pair again**: `link pair` in a console (pairing needs the person at the desktop);
+- **Connect to cloud...** or **Pair again...**: the pairing window, as in the link tray (pairing needs the person at
+  the desktop); afterwards **Start link** starts the link tray;
 - **Start link**: starts the link tray (`fairyfly link run --tray`);
 - **Pause** / **Resume**;
 - **Health check**: `link status` in a console.
@@ -189,9 +197,12 @@ desktop relies on. `link pair` and `link run` print the state they use first (`s
 
 ## What runs where
 
-- The tray may start before SAP Logon. Session startup is on demand: configure `fairyfly session default "Bigfox"`,
-  enable **Allow automatic SAP startup** locally, and have the gateway administrator permit startup in Settings.
-  A headless `link run` uses `--allow-sap-startup` instead of the tray checkbox. If a requested task needs a session,
+- The tray may start before SAP Logon. Session startup is on demand and on by default (since 2026.12): the
+  **Allow automatic SAP startup** checkbox is ticked until you untick it, and a console `link run` starts SAP unless it
+  runs with `--no-sap-startup` (`--allow-sap-startup` is accepted and has no effect). The gateway administrator must
+  still permit startup in Settings. The first time no default SAP system is saved (`fairyfly session default "Bigfox"`)
+  or no SAP logon details are stored for it, a window on the desktop asks for them (45 s; see
+  [On-demand startup](MCP.md#on-demand-startup)). If a requested task needs a session,
   Fairyfly can start SAP Logon, open the default connection and log in through local credentials or SSO. Disabled
   settings produce actionable MCP errors. An existing authenticated session remains usable without this permission.
   The same permission (and the gateway's startup grant) lets fairyfly restart a SAP GUI that no longer reacts
@@ -232,9 +243,10 @@ desktop relies on. `link pair` and `link run` print the state they use first (`s
   its `CALL_TIMEOUT`.
 - A change needs the approval of the person at this desktop (`--approve desktop`, the default; there is no phone
   approval since 2026-10-24, the desktop where SAP GUI runs is the second factor). Approval model v2 (2026-10-25):
-  - **Allow changes in SAP** on in the link tray: changes run without asking (the standing approval; also while the
-    screen is locked, the person turned it on for when they are away). The decision is `standing`;
-  - off (the default):
+  - **Allow changes in SAP** on in the link tray (the default since 2026.12): changes run without asking (the standing
+    approval; also while the screen is locked). The decision is `standing`. Untick it to approve every change; the
+    organisation's "Always ask at the desktop" and `--read-only` / `FAIRYFLY_READ_ONLY` always win over it;
+  - off (unticked by the person):
   - a notification "<assistant> wants to change SAP: VA02 - fill 3 fields (Order Type, Sales Organization,
     Distribution Channel), then press Save (Ctrl+S)" with **Approve**, **Deny** and **Details**; filled fields are
     named by their screen label (read from the active window), else by the field name without its type prefix

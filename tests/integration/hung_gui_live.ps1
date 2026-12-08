@@ -5,14 +5,14 @@
 .DESCRIPTION
   Speaks newline-delimited JSON-RPC to two `fairyfly mcp` servers on this desktop:
 
-    server 0: mcp --allow-sap-startup                  (read-only)
+    server 0: mcp --read-only                         (read-only; automatic SAP startup is on by default)
       restart.refused_read_only      gui_session_restart refused, saplogon.exe keeps its PID
-    server 1: mcp --allow-write                       (automatic SAP startup OFF)
+    server 1: mcp --no-sap-startup                    (write mode, automatic SAP startup OFF)
       responsive.f3_changes_screen   SU01 then F3: success with screen_changed true, never SAP_GUI_UNRESPONSIVE
       responsive.no_false_alarm      three SU01/F3 rounds: no SAP_GUI_UNRESPONSIVE
       inactive_keys.no_false_alarm   F12 three times on SAP Easy Access (an inactive key is a SAP error, not a no-op)
       restart.refused_without_flag   gui_session_restart -> SAP_AUTOSTART_DISABLED, saplogon.exe keeps its PID
-    server 2: mcp --allow-write --allow-sap-startup    (automatic SAP startup ON)
+    server 2: mcp                                      (write mode and automatic SAP startup: the defaults)
       restart.ends_and_prepares      gui_session_restart -> sap_gui_restarted, a new saplogon.exe PID
       restart.session_usable         gui_screen_read after the restart answers a SAP screen
       restart.navigation_after       SU01 then F3 works on the restarted GUI
@@ -121,7 +121,7 @@ $s0 = $null; $s1 = $null; $s2 = $null
 $exit = 0
 try {
     if ((Get-SapLogonPids).Count -ne 1) { Write-Host 'exactly one saplogon.exe must run'; exit 2 }
-    $s0 = Start-Server 'mcp --allow-sap-startup'
+    $s0 = Start-Server 'mcp --read-only'
     Check 'restart.refused_read_only' {
         $before = Get-SapLogonPids
         $r = Invoke-Tool $s0 'gui_session_restart'
@@ -130,7 +130,7 @@ try {
     }
     Stop-Server $s0; $s0 = $null
 
-    $s1 = Start-Server 'mcp --allow-write'
+    $s1 = Start-Server 'mcp --no-sap-startup'
     $list = Invoke-Tool $s1 'gui_session_list'
     if ((Get-Text $list) -notmatch 'ses\[0\]') { Write-Host 'no SAP session'; exit 2 }
 
@@ -152,7 +152,7 @@ try {
     }
     Stop-Server $s1; $s1 = $null
 
-    $s2 = Start-Server 'mcp --allow-write --allow-sap-startup'
+    $s2 = Start-Server 'mcp'
     [void](Invoke-Tool $s2 'gui_session_list')
     Check 'restart.ends_and_prepares' {
         $before = Get-SapLogonPids

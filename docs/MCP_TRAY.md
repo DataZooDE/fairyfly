@@ -43,10 +43,11 @@ Menu (left or right click; the first line, in bold, is the status):
 | status line | endpoint and mode (read-only / write mode); an owner-restricted endpoint also shows `parallel SAP windows` |
 | Warnings (n) | submenu with the posture warnings of the server |
 | Start / Stop / Restart | Stop finishes the running call and stops accepting; the process and the tray stay |
-| Read-only mode (check) | turning it OFF asks "Allow the MCP server to change SAP data?"; locked when `FAIRYFLY_READ_ONLY=1` |
+| Read-only mode (check) | off by default (write mode since 2026.12; on with `--read-only` or `mode.read_only: true`); turning it OFF asks "Allow the MCP server to change SAP data?"; the choice is remembered for the next start (tray setting `mcp_read_only`); locked when `FAIRYFLY_READ_ONLY=1` |
+| Allow automatic SAP startup (check) | on by default since 2026.12; untick it to stop fairyfly from starting and logging on to SAP by itself (shared with the link tray); ticking it again asks first. The first time no default SAP system or no SAP logon details are saved, a window asks for them ([MCP.md](MCP.md#on-demand-startup)) |
 | Open log / audit trail folder / config file | default shell action |
 | Tokens > List / Create | opens a console running `fairyfly mcp token list` / `token create` |
-| Cloud link > ... | the desktop's link to the fairyfly cloud (docs/LINK.md): pairing and state; Connect to cloud / Pair again (`link pair` in a console), Start link (the separate link tray, `link run --tray`), Pause / Resume, Health check (`link status` in a console); while the link runs with the audit trail on, the entry *Audit trail on — your admin records steps and screenshots on this desktop* and a balloon when it turns on or off (docs/LINK.md, "Audit trail") |
+| Cloud link > ... | the desktop's link to the fairyfly cloud (docs/LINK.md): pairing and state; Connect to cloud / Pair again (the pairing window: QR code, number, Yes/No for the account; `link pair` in a console is the alternative), Start link (the separate link tray, `link run --tray`), Pause / Resume, Health check (`link status` in a console); while the link runs with the audit trail on, the entry *Audit trail on — your admin records steps and screenshots on this desktop* and a balloon when it turns on or off (docs/LINK.md, "Audit trail") |
 | Check for updates | opens a console running `fairyfly update check` (the tray also checks once in the background and shows a notice; `FAIRYFLY_UPDATE_CHECK=0` turns that off) |
 | Quit | stops the server and ends the process |
 
@@ -156,7 +157,8 @@ provides its probe. Exit code 1 when any check fails.
 3. `fairyfly mcp --tray --http` from a console: pid printed, console returns, icon appears; running it again
    opens the running tray's menu at its icon.
 4. Menu: Stop then Start, Restart, Open log / audit folder / config, Tokens (console stays open).
-5. Toggle read-only off: confirm dialog appears; No leaves the mode unchanged.
+5. A fresh profile starts in write mode. Toggle read-only on, quit and start again: still read-only. Toggle it off:
+   confirm dialog appears; No leaves the mode unchanged.
 6. `--install-autostart`, log off and on: tray starts; `--remove-autostart`, check the Run key is gone.
 7. Disconnect RDP: `mcp doctor` reports the disconnected session; a screenshot is black.
 8. `unit_tests.exe "[tray_manual][registry]"` and `"[tray_manual][mutex]"`, `"[tray_manual][shell]"`.

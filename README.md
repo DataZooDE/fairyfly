@@ -39,9 +39,11 @@ Windows, so the agent sees what a user sees:
   each workflow before relying on it; fairyfly works on SAP GUI for Windows screens, not on Fiori or browser apps.
 - **Works within existing permissions.** The agent acts as the logged-on SAP user, and SAP's own authorization checks
   apply to every step. Rights are granted and withdrawn with standard SAP user administration.
-- **Safe by default for agents.** The MCP server for agents starts in read-only guard mode: it refuses Save, Delete,
-  Post, Release and similar actions and does not type into fields until you explicitly allow write mode. Commands
-  and tool calls are recorded in a local audit trail (on by default).
+- **Easy to start, and you stay in control.** Since 2026.12 the MCP server starts in write mode, and fairyfly starts
+  and logs on to your SAP system by itself; a window asks the first time for the SAP system and your SAP logon
+  details. One switch turns on the read-only guard (`--read-only`, the tray's "Read-only mode" or
+  `FAIRYFLY_READ_ONLY=1`): it then refuses Save, Delete, Post, Release and similar actions and does not type into
+  fields. Commands and tool calls are recorded in a local audit trail (on by default).
 - **Agent-ready.** fairyfly includes an [MCP](https://modelcontextprotocol.io) server, so Claude Code, Claude Desktop
   and other MCP clients can use it right away, on the same machine or securely over the network.
 
@@ -58,7 +60,7 @@ users.
           v                                       v
   +------------------------------------------------------------+
   |  fairyfly.exe  (Windows, in the user's desktop session)    |
-  |  read-only guard - redaction - audit trail - access tokens |
+  |  read-only switch - redaction - audit trail - access tokens|
   +------------------------------------------------------------+
           |  SAP GUI Scripting (COM)
           v
@@ -71,13 +73,15 @@ agent can reason about, and turns the agent's decisions into ordinary SAP GUI ac
 
 ## What you can do with it
 
-Ask the agent in plain language. In read-only guard mode, the agent can navigate, read and click through screens:
+Ask the agent in plain language. Even with the read-only guard on, the agent can navigate, read and click through
+screens:
 
 - "Open ST22 and tell me which short dumps occurred today and in which programs."
 - "Which RFC destinations in SM59 point to the production system?"
 - "Show me the work processes in SM50 and tell me which ones are busy."
 
-Tasks that type into a selection screen need write mode, or a remote access token that allows selection input
+Tasks that type into a selection screen need write mode (the default), or, under the read-only guard, a remote access
+token that allows selection input
 ([MCP.md](docs/MCP.md#tokens-and-scopes)):
 
 - "Check SM37 for jobs that failed since yesterday and summarize why."
@@ -159,7 +163,7 @@ fairyfly operates a real SAP system, so control is built in at every level:
 | Control | What it means |
 |---|---|
 | **SAP authorizations** | The agent can never do more than the logged-on SAP user is allowed to do. |
-| **Read-only guard** | The MCP server starts in read-only guard mode (the CLI with `--read-only`): navigation and reading work; buttons, menus and keys for saving, deleting, posting and similar actions are refused, and typing is off. The guard recognises actions by ids and (English) texts, so it is a strong guard rail, not a guarantee. Write mode is switched on explicitly (`mcp --allow-write`); `FAIRYFLY_READ_ONLY=1` prevents enabling it. |
+| **Read-only guard** | Write mode is the default since 2026.12: an agent can change SAP data the SAP user may change. Switch the guard on with `--read-only`, `mode.read_only: true` in mcp.yaml, the MCP tray's "Read-only mode" or `FAIRYFLY_READ_ONLY=1` (a hard cap). With the guard on, navigation and reading work; buttons, menus and keys for saving, deleting, posting and similar actions are refused, and typing is off. The guard recognises actions by ids and (English) texts, so it is a strong guard rail, not a guarantee. Over the cloud link, "Allow changes in SAP" in the link tray is on by default (changes run without asking); untick it to approve every change at the desktop, and an organisation administrator can require asking. |
 | **No passwords through the agent** | SAP logon uses credentials stored in the Windows Credential Manager. The logon tools take a credential name, never a password, and passwords never appear in results, logs or the audit trail. |
 | **Audit trail** | On by default: every command and tool call is recorded locally (which tool, SAP system, user, transaction, result). Screen contents and entered values are never recorded. |
 | **Sensitive values redacted** | Passwords, password hashes and similar fields are masked in the structured screen data fairyfly returns. Screenshots are images and are not redacted. |

@@ -813,7 +813,7 @@ try {
     # ======================================================================================================
     Write-Host ('== server 1: mcp --http --tls (read-only, unelevated) on https://{0}:{1}/mcp' -f $Hostname, $Port)
     $script:StartError = $null
-    Check 'server.start' { $script:S1 = Start-E2eServer @() $Audit1 'ro' } -Fatal
+    Check 'server.start' { $script:S1 = Start-E2eServer @('--read-only') $Audit1 'ro' } -Fatal
     $s1 = $script:S1
     Check 'server.banner' {
         $banner = Wait-Banner $s1 ([regex]::Escape((Expand-Tpl $A_BannerEndpoint)))

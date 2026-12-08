@@ -1,5 +1,57 @@
 # Changelog
 
+## Unreleased
+
+Easy start (owner decision 2026-12-08): starting with fairyfly needs no extra switches. New defaults:
+
+- **Changes in SAP run without asking.** "Allow changes in SAP" in the link tray is on when it was never set (an
+  explicit off stays off). Local MCP servers (`fairyfly mcp`, `mcp --http`, the MCP tray) start in write mode.
+  Trade-off: an AI assistant can now change any data the SAP user may change, without a question at the desktop,
+  until the person or the organisation switches asking on. Turn it back off:
+  - cloud link: untick "Allow changes in SAP" in the link tray (every change asks again), or an administrator sets
+    "Always ask at the desktop" in the fairyfly web app (always wins);
+  - local MCP: `--read-only`, `mode.read_only: true` in mcp.yaml, the MCP tray's "Read-only mode" (now remembered
+    across tray restarts, tray setting `mcp_read_only`), or `FAIRYFLY_READ_ONLY=1` (hard cap, also for the link).
+- **SAP starts and logs on by itself.** "Allow automatic SAP startup" is on when it was never set (an explicit off
+  stays off); headless commands, `fairyfly mcp` and a console `link run` start SAP unless they run with the new global
+  flag `--no-sap-startup`. Turn it back off: untick "Allow automatic SAP startup" in either tray (ticking it again
+  still asks), or `--no-sap-startup`. Over the link the gateway administrator must still allow startup.
+- **Missing details are asked in a window, once.** In the MCP tray and the cloud link (also a console `link run`; not
+  stdio or headless): `SAP_AUTOSTART_DEFAULT_MISSING` opens a window that lists the SAP Logon entries
+  (`%APPDATA%\SAP\Common\SAPUILandscape.xml` with its local includes, else `saplogon.ini`; the only one preselected,
+  another name can be typed) and saves the choice as `fairyfly session default NAME` does; missing or incomplete SAP
+  logon details of that system during the automatic login (`CREDENTIALS_NOT_FOUND` / `CREDENTIALS_INCOMPLETE`) open a
+  window for client, user, password and language, stored as `fairyfly credentials set NAME` does (Windows Credential
+  Manager). The startup then continues. The password is never logged, put into a result or sent to the assistant or
+  the cloud; with SSO nothing is asked. Only the local default connection, one window at a time, closed after 45 s
+  without an answer (the call keeps its error code and says "answer the window on the desktop, or run <command>"),
+  and after a declined or unanswered window none of that kind for 2 minutes. Never on a multi-owner HTTP endpoint.
+  `CREDENTIALS_*` errors name the credential in `error.connection`; the `CREDENTIALS_NOT_FOUND` suggestion now carries
+  `--user <USER> --client <CLIENT>` (without them `credentials set` refuses).
+- **SAP GUI Scripting fix from the tray.** The link and MCP trays (at start, and when a call fails with `NO_SESSIONS`,
+  `SAP_LOGON_NOT_RUNNING` while SAP Logon runs, `SAP_STARTUP_NOT_READY` or `SESSION_NOT_READY`) detect that client
+  scripting is off or that SAP GUI's "Notify when a script attaches / opens a connection" pop-ups are on, and ask
+  "Turn on SAP GUI Scripting for your Windows user and switch off the two warnings?" (No after 45 s). Yes writes HKCU
+  `UserScripting=1`, `WarnOnAttach=0`, `WarnOnConnection=0`, never HKLM; restart SAP Logon afterwards. A machine where
+  IT switched scripting off (HKLM) is reported, not changed; the Store build shows the steps in SAP Logon instead. The
+  SAP server must still allow scripting (`sapgui/user_scripting`, SAP Basis). A No at a tray start is remembered
+  (`sap_scripting_offer_declined`). The doctor's `client_registry` check now counts missing warning values as on
+  (SAP's default).
+- **Pair from the tray in a window.** The link tray's "Pair with the fairyfly cloud..." / "Pair again..." and the MCP
+  tray's "Connect to cloud..." open a window instead of a console: the service address prefilled with
+  `https://fairyfly.io`, the QR code, the code and the number, and a Yes/No account check (No is the default and saves
+  nothing). It closes once paired and the link starts by itself. `fairyfly link pair` in a console keeps working.
+- **Every refusal says what to do next**, in plain words: `SAP_AUTOSTART_*`, `SAP_LOGIN_REQUIRED`, `CREDENTIALS_*`,
+  `NO_SESSIONS` / `SAP_LOGON_NOT_RUNNING` and the read-only refusals (`READ_ONLY_REFUSED`,
+  `TOOL_UNAVAILABLE_READ_ONLY`: who switched read-only on and how to switch it back; a read-only HTTP token is named as
+  the cause). The MCP server instructions no longer say read-only is the default.
+
+Compatibility: no error code changed. `--allow-write` (`mcp`, `link run`), `mode.allow_write` and
+`--allow-sap-startup` are still accepted and have no effect. `--read-only --allow-write` is no longer refused
+(read-only wins), and `mode.read_only: true` with `mode.allow_write: true` in one mcp.yaml is a `CONFIG_CONFLICT`
+warning instead of an error. A desktop that never touched the two tray switches gets the new behaviour on update.
+libffl's `LOCAL_WRITE_MODE` text still says "restart fairyfly without --allow-write" (vendored; a gateway follow-up).
+
 ## 2026.11.25
 
 SAP GUI gaps found while an agent wrote an ABAP report in SE38 (#158):
