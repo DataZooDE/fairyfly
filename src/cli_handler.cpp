@@ -991,6 +991,9 @@ Result CommandHandler::handle_login(const std::string& credentials_file,
             ? json{{"code", "OWNER_SESSION_UNAVAILABLE"}, {"message", "the requested SAP logon is unavailable"}}
             : json{{"code", "CREDENTIALS_INCOMPLETE"},
                    {"message", "The login credentials have no SAP user or three-digit client"},
+                   {"connection", cred::trim_connection_name(credentials.connection.empty()
+                                                                 ? selected.value.connection_description
+                                                                 : credentials.connection)},
                    {"suggestions", json::array({"fairyfly credentials set <CONNECTION> --user <USER> --client <CLIENT>"})}};
         return result;
     }

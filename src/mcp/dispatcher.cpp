@@ -2,6 +2,8 @@
 
 #include "include/sap_identity.h"
 #include "include/session_preparation.h"
+#include "include/startup_assistant.h"
+#include "include/credential_resolver.h"
 #include "include/connection_launcher.h"
 #include <algorithm>
 #include <cmath>
@@ -128,7 +130,8 @@ json listed_session(const Result& listed, const std::string& session_id) {
 /// Errors whose CLI suggestions ("Run 'fairyfly session attach'") mean nothing to an AI assistant get a hint that names
 /// a tool or what to ask the person at the desktop.
 /// Why a call runs read-only, for the assistant: the call's own grant (over the link: the organisation's switch in the
-/// fairyfly web app), this desktop's mode (the link tray, --allow-write), or both. Empty when no hint is configured.
+/// fairyfly web app, or a read-only HTTP token), this desktop's mode (--read-only, FAIRYFLY_READ_ONLY, the MCP tray's
+/// "Read-only mode"), or both. Empty when no hint is configured.
 std::string read_only_hint(const Policy& policy, bool principal_read_only) {
     std::string grant, desktop;
     if (principal_read_only && !policy.grant_write_hint.empty()) grant = "this call was granted read-only: " + policy.grant_write_hint;
@@ -138,6 +141,25 @@ std::string read_only_hint(const Policy& policy, bool principal_read_only) {
         desktop = "this desktop runs read-only: " + policy.allow_write_hint;
     if (!grant.empty() && !desktop.empty()) return grant + "; and " + desktop;
     return grant.empty() ? desktop : grant;
+}
+
+/// The SAP GUI Scripting check (CommandDispatcher::set_scripting_check): its hint is appended to the error's hint.
+std::string scripting_hint(const CommandDispatcher::ScriptingCheck& check, const json& error) {
+    if (!check || !error.is_object() || !error.contains("code") || !error["code"].is_string()) return {};
+    const bool backend_disabled = error.value("backend_scripting_disabled", false) ||
+        (error.contains("detail") && error["detail"].is_string() &&
+         error["detail"].get<std::string>().find("backend GUI scripting is disabled") != std::string::npos);
+    try {
+        if (const auto hint = check(error["code"].get<std::string>(), backend_disabled)) return *hint;
+    } catch (...) {}
+    return {};
+}
+
+void append_scripting_hint(Result& result, const CommandDispatcher::ScriptingCheck& check) {
+    const std::string extra = scripting_hint(check, result.error);
+    if (extra.empty()) return;
+    const std::string hint = result.error.contains("hint") && result.error["hint"].is_string() ? result.error["hint"].get<std::string>() : "";
+    result.error["hint"] = hint.empty() ? extra : hint + " " + extra;
 }
 
 void add_assistant_hint(Result& result, const Policy& policy, bool principal_read_only) {
@@ -151,7 +173,20 @@ void add_assistant_hint(Result& result, const Policy& policy, bool principal_rea
         hint = "the attached SAP session was closed: call gui_session_list and gui_session_attach, or ask the person at the "
                "desktop to log on again";
     else if (code == "NO_SESSIONS" || code == "SAP_LOGON_NOT_RUNNING")
-        hint = "ask the person at the desktop to start SAP Logon and log on, then call the tool again";
+        hint = "no SAP session is open on this desktop: call gui_screen_read again so fairyfly starts the local default SAP "
+               "system (automatic SAP startup is on unless the person switched it off), or ask the person at the desktop to "
+               "start SAP Logon and log on, then call the tool again";
+    else if (code == "SAP_LOGIN_REQUIRED")
+        hint = "SAP waits for a logon or SSO on the desktop: ask the person at the desktop to complete it there, then call "
+               "the tool again; never ask for the SAP password in the chat and do not retry the login yourself";
+    else if (code == "CREDENTIALS_NOT_FOUND" || code == "CREDENTIALS_INCOMPLETE") {
+        const std::string name = result.error.value("connection", std::string());
+        hint = "no complete SAP logon details are stored on this desktop" + (name.empty() ? std::string() : " for " + name) +
+               ": ask the person at the desktop to log on in SAP themselves, or to store them (the fairyfly tray asks for them "
+               "in a window when it starts SAP; at a console: `fairyfly credentials set " +
+               (name.empty() ? std::string("NAME") : cred::shell_argument(name)) +
+               " --user USER --client CLIENT`); never ask for the SAP password in the chat";
+    }
     else if (code == "MULTIPLE_SESSIONS")
         hint = "call gui_session_attach with one session_id; if that tool is not available to you, ask the person at the "
                "desktop which SAP window to use, or to close the others";
@@ -1599,6 +1634,43 @@ std::optional<ToolResult> CommandDispatcher::admit_live_session(const std::strin
 
 Result CommandDispatcher::prepare_implicit_session(const CallContext& ctx, std::optional<audit::SapFacts>& ready_facts,
                                                     const std::string& expected_identity) {
+    Result prepared = prepare_implicit_session_once(ctx, ready_facts, expected_identity);
+    // Tray and link: what the startup is missing is asked at the desktop once, then the startup runs again
+    // (include/startup_assistant.h). Never for a multi-owner endpoint (remote owners, redacted errors). The window only
+    // ever concerns the LOCAL default connection: its name comes from the local setting, never from the request.
+    if (!startup_assistant_ || owner_mode(ctx)) return prepared;
+    for (int asked = 0; asked < 2 && prepared.status != Result::Status::Success && prepared.error.is_object(); ++asked) {
+        const std::string code = prepared.error.value("code", std::string());
+        const bool connection_open = prepared.error.value("connection_open", false);
+        startup::Resolution resolution;
+        if (code == "SAP_AUTOSTART_DEFAULT_MISSING" && !connection_open) {
+            resolution = startup_assistant_->choose_default(ctx.cancelled);
+        } else if ((code == "CREDENTIALS_NOT_FOUND" || code == "CREDENTIALS_INCOMPLETE") && connection_open) {
+            const std::string name = prepared.error.value("connection", std::string());
+            std::string local_default;
+            try { local_default = startup_policy_().default_connection; } catch (...) {}
+            if (name.empty() || local_default.empty() || !sap::ConnectionLauncher::matches_connection_name(local_default, name))
+                break;
+            resolution = startup_assistant_->ask_credentials(name, ctx.cancelled);
+        } else {
+            break;
+        }
+        if (!resolution.resolved) {
+            if (!resolution.hints.empty()) {
+                json hints = json::array();
+                for (const auto& hint : resolution.hints) hints.push_back(hint);
+                prepared.error["suggestions"] = std::move(hints);   // the code stays: gateway and assistants rely on it
+            }
+            return prepared;
+        }
+        if (ctx.cancelled && ctx.cancelled()) return prepared;
+        prepared = prepare_implicit_session_once(ctx, ready_facts, expected_identity);
+    }
+    return prepared;
+}
+
+Result CommandDispatcher::prepare_implicit_session_once(const CallContext& ctx, std::optional<audit::SapFacts>& ready_facts,
+                                                         const std::string& expected_identity) {
     auto policy = startup_policy_();
     policy.link_request = ctx.link_request;
     policy.gateway_allowed = ctx.sap_startup_granted;
@@ -1813,6 +1885,8 @@ std::optional<ToolResult> CommandDispatcher::admit_call(const std::string& name,
                             hint += suggestion.get<std::string>();
                         }
                 }
+                if (const auto extra = scripting_hint(scripting_check_, prepared.error); !extra.empty())
+                    hint += (hint.empty() ? "" : " ") + extra;
                 auto refused = fail(error_code,
                     prepared.error.value("message", "SAP session preparation failed."), hint);
                 // Keep the opened connection and recovery details, but never undo owner-boundary redaction.
@@ -1978,6 +2052,7 @@ ToolResult CommandDispatcher::shape_call(const std::string& name, Result& result
     }
     const std::string reattach_again_hint = kReattachAgainHint;
     if (result.status != Result::Status::Success) add_assistant_hint(result, policy_, principal.read_only);
+    if (result.status != Result::Status::Success) append_scripting_hint(result, scripting_check_);
     if (state.reattach_refused && result_error_code(result) == "INVALID_CONNECTION") result.error["hint"] = reattach_again_hint;
     if (name == "gui_element_fill" && result.status == Result::Status::Success && !state.args.contains("fields") &&
         result.data.is_object())
