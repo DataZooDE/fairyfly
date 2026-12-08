@@ -6,8 +6,7 @@ Easy start (owner decision 2026-12-08): starting with fairyfly needs no extra sw
 
 - **Changes without asking are the organisation's choice for the cloud link.** At sign-up the organisation chooses
   "changes without asking" (the gateway's approval "auto", signed into each call as `grants.approval` and pushed as
-  `LinkPolicy.changes_without_asking`; libffl re-vendored from the gateway's `easy-start` branch, commit fae1254, and
-  to be re-synced from the gateway's main once that is merged). Then "Allow changes in SAP" in the link tray counts as
+  `LinkPolicy.changes_without_asking`; libffl vendored from the gateway's main, commit f0f095c). Then "Allow changes in SAP" in the link tray counts as
   on as long as the person at the PC has not chosen: the tray shows "Allow changes in SAP (on: set by your
   organisation)". The person's own choice (`link_allow_changes` "1" or "0", written when they switch it) always wins,
   so they can switch asking on; the administrator's "Always ask at the desktop" wins over everything; `--read-only` /
