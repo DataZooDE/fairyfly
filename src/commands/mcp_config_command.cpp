@@ -10,9 +10,11 @@
 #include "include/commands/mcp_extras.h"
 #include "include/link/link_runner.h"
 #include "include/packaging.h"
+#include "include/sap_scripting_setup.h"
 #include "include/update/updater.h"
 #include "include/version.h"
 #include "include/tray/mcp_tray.h"
+#include "include/tray/pair_window.h"
 #include "include/tray/tray_win32.h"
 
 namespace fairyfly {
@@ -161,19 +163,25 @@ int run_tray(McpExtras& x, const config::McpConfig& layers, mcp::ServeOptions& o
         return 2;
     }
     options.startup_tray_mode = true;
+    auto settings = tray::make_win32_tray_settings();
+    // the tray's "Read-only mode" as the person left it (write mode is the default since 2026.12)
+    if (settings->get(tray::kMcpReadOnlySetting).value_or("0") == "1") options.read_only = true;
     std::unique_ptr<tray::IServerRunner> runner = factory(options);
     if (!runner) return startup_error(true, "TRAY_SERVER_UNAVAILABLE", "The MCP server could not be created; details are in " + log_file, 2);
 
     auto host = tray::make_win32_tray_host();
     auto opener = tray::make_win32_file_opener();
     tray::TrayServices tray_services;
-    auto settings = tray::make_win32_tray_settings();
     tray_services.settings = settings.get();
     tray_services.host = host.get();
     tray_services.opener = opener.get();
     tray_services.launcher = launcher.get();
     auto link_control = link::make_link_control();
     tray_services.link = link_control.get();
+    // "Connect to cloud..." / "Pair again...": the pairing window; "Start link" then starts the link tray
+    tray_services.open_pair_window = [h = host.get()] {
+        tray::show_pair_window(tray::make_pair_window_services("", [h](const std::string& text) { h->balloon("fairyfly MCP", text); }));
+    };
     // a tray left running by a removed installation is asked to quit, another installation's is named
     auto instances = tray::make_win32_tray_instances(tray::TrayKind::Mcp);
     tray_services.claim.instances = instances.get();
@@ -185,6 +193,9 @@ int run_tray(McpExtras& x, const config::McpConfig& layers, mcp::ServeOptions& o
             auto c = update::check(FAIRYFLY_VERSION);
             return c.available ? std::optional<std::string>(c.latest) : std::nullopt;
         };
+
+    // SAP GUI Scripting off, or its two script warnings on: offered once, on its own thread (sap_scripting_setup.h)
+    ::fairyfly::scripting::offer_at_tray_start();
 
     tray::TrayPaths paths;
     paths.log_file = log_file;

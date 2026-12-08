@@ -112,7 +112,8 @@ TEST_CASE("resolver reports CREDENTIALS_NOT_FOUND with a suggestion and never re
     const auto result = resolve_login_credentials(LoginSource{}, "Missing", store, in, no_file_expected(&calls));
     REQUIRE(result.status == Status::Error);
     REQUIRE(result.error.at("code") == "CREDENTIALS_NOT_FOUND");
-    REQUIRE(result.error.at("suggestions").at(0) == "fairyfly credentials set Missing");
+    REQUIRE(result.error.at("suggestions").at(0) == "fairyfly credentials set Missing --user <USER> --client <CLIENT>");
+    REQUIRE(result.error.at("connection") == "Missing");
     REQUIRE(calls == 0);
 
     const auto nameless = resolve_login_credentials(LoginSource{}, "", store, in, no_file_expected(&calls));
@@ -181,7 +182,7 @@ TEST_CASE("repair hints quote connection names that would split on the command l
     REQUIRE(incomplete.error.at("suggestions").at(0) ==
             "fairyfly credentials set \"Production SAP\" --user DEVELOPER --client <CLIENT>");
     const auto missing = resolve_login_credentials(LoginSource{}, "Test SAP", store, in, no_file_expected(&calls));
-    REQUIRE(missing.error.at("suggestions").at(0) == "fairyfly credentials set \"Test SAP\"");
+    REQUIRE(missing.error.at("suggestions").at(0) == "fairyfly credentials set \"Test SAP\" --user <USER> --client <CLIENT>");
 }
 
 TEST_CASE("resolver reports unreadable and malformed files", "[cred][resolver]") {

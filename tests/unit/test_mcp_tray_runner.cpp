@@ -93,9 +93,10 @@ struct Harness {
     std::future<int> result;
     std::thread thread;
 
-    explicit Harness(bool allow_write = false) {
+    /// write mode is the default since 2026.12; Harness(false) starts read-only as the tray's "Read-only mode" does
+    explicit Harness(bool allow_write = false, bool defaults = false) {
         ServeOptions opts;
-        opts.allow_write = allow_write;
+        if (!defaults) opts.read_only = !allow_write;
         auto lg = log;
         RunMcpFunction fn = [lg](const ServeOptions& o, const std::function<cli::CommandHandler&()>&,
                                  const commands::GlobalOptions&, audit::AuditSink*,
@@ -367,6 +368,23 @@ TEST_CASE("tray runner: set_read_only while running reaches the server", "[mcp][
     Harness h(/*allow_write=*/true);
     h.start_loop();
     REQUIRE(wait_until([&] { return h.runner->control().status().running; }));
+    h.runner->control().set_read_only(true);
+    CHECK(h.runner->control().status().read_only);
+    h.runner->request_quit();
+    CHECK(h.join() == 0);
+}
+
+TEST_CASE("tray runner: write mode by default, the tray's read-only switch still turns it off", "[mcp][tray_runner][defaults]") {
+    Harness h(false, /*defaults=*/true);
+    CHECK_FALSE(h.runner->control().status().read_only);
+    h.start_loop();
+    REQUIRE(wait_until([&] { return h.log->up.load(); }));
+    {
+        std::lock_guard<std::mutex> g(h.log->m);
+        REQUIRE(h.log->read_only_at_start.size() == 1);
+        CHECK_FALSE(h.log->read_only_at_start[0]);
+        CHECK(h.log->allow_write_at_start[0]);
+    }
     h.runner->control().set_read_only(true);
     CHECK(h.runner->control().status().read_only);
     h.runner->request_quit();

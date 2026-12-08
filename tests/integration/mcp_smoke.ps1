@@ -56,7 +56,7 @@ $AuditCap   = $AuditBase + '-cap.jsonl'
 
 # ---- Plan (kept in sync with the checks below) --------------------------------------------------------
 $Plan = @(
-    'server 1: mcp (read-only default), FAIRYFLY_AUDIT_FILE=<AuditFile>',
+    'server 1: mcp --read-only, FAIRYFLY_AUDIT_FILE=<AuditFile>',
     '  protocol.initialize            echoes requested version, serverInfo.name = fairyfly',
     '  protocol.tools_list            20 tools, additionalProperties false, annotations, no gui_element_fill',
     '  protocol.ping',
@@ -260,7 +260,7 @@ try {
     # Server 1: read-only (default)
     # ======================================================================================================
     Write-Host ('== server 1: mcp (read-only), audit file {0}' -f $AuditFile)
-    $s1 = Start-Server 'mcp' $AuditFile
+    $s1 = Start-Server 'mcp --read-only' $AuditFile   # write mode is the default since 2026.12
 
     Check 'protocol.initialize' {
         $r = Initialize-Server $s1 '2025-06-18'

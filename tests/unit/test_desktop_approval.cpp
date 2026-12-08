@@ -97,8 +97,16 @@ Options fast(std::chrono::milliseconds within = 2s) {
     return o;
 }
 
+/// "Allow changes in SAP" switched off by the person: every change asks, whatever the organisation chose. Most tests
+/// here are about asking.
+std::shared_ptr<Standing> asking() {
+    auto s = std::make_shared<Standing>();
+    s->set(false);
+    return s;
+}
+
 Desk desk(std::shared_ptr<std::atomic<bool>> unlocked = std::make_shared<std::atomic<bool>>(true),
-          std::shared_ptr<Standing> standing = std::make_shared<Standing>()) {
+          std::shared_ptr<Standing> standing = asking()) {
     Desk d;
     d.can_ask = [unlocked] { return unlocked->load(); };
     d.sap = [] { return SapContext{"BIG", "100", "VA02", "JR"}; };
@@ -108,7 +116,7 @@ Desk desk(std::shared_ptr<std::atomic<bool>> unlocked = std::make_shared<std::at
 
 // The saved "Allow changes in SAP", in memory: what Standing loads and saves.
 struct Saved {
-    std::optional<std::string> value;
+    std::optional<std::string> value = std::string("0");   // switched off by the person; nullopt: never chosen
     int saves = 0;
     std::shared_ptr<Standing> standing() {
         return std::make_shared<Standing>([this] { return value; },
@@ -316,7 +324,7 @@ TEST_CASE("desktop approval: libffl's decide gets the broker's reason", "[link][
     ui->window_answer = Answer::Approve;
     ui->window_remember = true;
     auto unlocked = std::make_shared<std::atomic<bool>>(true);
-    auto standing = std::make_shared<Standing>();
+    auto standing = asking();
     auto approver = make_approver(std::make_shared<Broker>(ui, desk(unlocked, standing), fast(200ms)));
     auto r = approver->decide(prompt());
     CHECK(r.approved);
@@ -374,7 +382,7 @@ TEST_CASE("desktop approval: a yes in the window after the time is up is not a y
     ui->window_remember = true;
     ui->window_delay = 250ms;  // answered after the 100 ms deadline, before the window noticed
     ui->ignore_stop = true;
-    auto standing = std::make_shared<Standing>();
+    auto standing = asking();
     Broker b(ui, desk(std::make_shared<std::atomic<bool>>(true), standing), fast(100ms));
     const Decision d = b.decide(prompt());
     CHECK_FALSE(d.approved);
@@ -450,7 +458,7 @@ TEST_CASE("desktop approval: a yes in the window after the screen locked is not 
     ui->window_delay = 150ms;
     ui->ignore_stop = true;
     auto unlocked = std::make_shared<std::atomic<bool>>(true);
-    auto standing = std::make_shared<Standing>();
+    auto standing = asking();
     Broker b(ui, desk(unlocked, standing), fast());
     auto f = std::async(std::launch::async, [&] { return b.decide(prompt()); });
     REQUIRE(eventually([&] { return ui->open_windows.load() == 1; }));
@@ -519,7 +527,7 @@ TEST_CASE("desktop approval: \"Don't ask again\" with Deny turns nothing on", "[
     ui->can_notify = false;
     ui->window_answer = Answer::Deny;
     ui->window_remember = true;
-    auto standing = std::make_shared<Standing>();
+    auto standing = asking();
     Broker b(ui, desk(std::make_shared<std::atomic<bool>>(true), standing), fast());
     CHECK_FALSE(b.decide(prompt()).approved);
     CHECK_FALSE(standing->on());
@@ -591,14 +599,29 @@ TEST_CASE("desktop approval: keys are named as people know them", "[link][approv
 
 // ---- approval model v2: "Allow changes in SAP" is the standing approval at this desktop ----
 
-TEST_CASE("standing approval: saved for the user, off by default, refused while the organisation enforces asking", "[link][approval]") {
-    Saved saved;
+TEST_CASE("standing approval: the person's choice wins, else the organisation's; refused while enforced", "[link][approval][defaults]") {
+    Saved never_set;
+    never_set.value.reset();
+    auto fresh = never_set.standing();
+    CHECK_FALSE(fresh->on());                 // nothing chosen, no organisation choice (an older gateway): asks
+    CHECK_FALSE(fresh->own_choice().has_value());
+    CHECK(fresh->on_for(true));               // the organisation chose "changes without asking" for this call
+    CHECK_FALSE(fresh->on_for(false));
+    fresh->set_organisation_default(true);    // pushed: the tray shows it on
+    CHECK(fresh->on());
+    CHECK(fresh->saved());
+    CHECK(never_set.saves == 0);              // the organisation's choice is never written as the person's
+    Saved saved;                              // "0": the person switched it off, and it stays off
     auto s = saved.standing();
-    CHECK_FALSE(s->on());  // nothing saved: off
+    s->set_organisation_default(true);
+    CHECK_FALSE(s->on());
+    CHECK_FALSE(s->on_for(true));
+    CHECK(s->own_choice() == false);
     CHECK(s->set(true));
     CHECK(s->on());
+    CHECK(s->on_for(false));                  // "1": on even when the organisation did not choose it
     CHECK(saved.value == "1");
-    CHECK(saved.standing()->on());  // the next start (and the next version) reads it back
+    CHECK(saved.standing()->on());            // the next start (and the next version) reads it back
     CHECK(s->set(false));
     CHECK(saved.value == "0");
     CHECK_FALSE(saved.standing()->on());
@@ -607,13 +630,75 @@ TEST_CASE("standing approval: saved for the user, off by default, refused while 
     s->set_enforced(true);  // "Always ask at the desktop"
     CHECK(s->enforced());
     CHECK_FALSE(s->on());   // counts as off ...
+    CHECK_FALSE(s->on_for(true));
     CHECK(s->saved());      // ... the person's choice is kept for when the organisation lets them decide again
     CHECK_FALSE(s->set(true));
     s->set_enforced(false);
     CHECK(s->on());
-    Standing memory_only;  // no store (tests, a console run): in memory
+    Standing memory_only;  // no store (tests, a console run): in memory, nothing chosen
+    CHECK_FALSE(memory_only.on());
     CHECK(memory_only.set(true));
     CHECK(memory_only.on());
+    // a value that cannot be read asks (fails closed), also when the organisation chose "without asking"
+    Standing unreadable([]() -> std::optional<std::string> { throw std::runtime_error("registry"); }, {});
+    unreadable.set_organisation_default(true);
+    CHECK_FALSE(unreadable.on());
+    CHECK_FALSE(unreadable.on_for(true));
+}
+
+TEST_CASE("standing approval: the organisation's \"changes without asking\", the person's choice, \"always\" and read-only", "[link][approval][defaults]") {
+    auto ui = std::make_shared<FakeUi>();
+    ui->can_notify = false;
+    ui->window_answer = Answer::Deny;
+    const auto call = [](bool without_asking, bool enforced = false) {
+        ffy::link::ApprovalPrompt p = prompt();
+        p.changes_without_asking = without_asking;
+        p.enforced = enforced;
+        return p;
+    };
+    // nothing chosen at the desktop
+    Saved absent;
+    absent.value.reset();
+    Broker a(ui, desk(std::make_shared<std::atomic<bool>>(true), absent.standing()), fast());
+    CHECK(a.decide(call(true)).reason == "standing");    // absent + organisation "auto": runs without asking
+    CHECK(ui->windows.empty());
+    CHECK(a.decide(call(false)).reason == "denied");     // absent + organisation asks (or an older gateway): asks
+    CHECK(ui->windows.size() == 1);
+    // the person switched it off: asks, whatever the organisation chose
+    Saved off;
+    Broker o(ui, desk(std::make_shared<std::atomic<bool>>(true), off.standing()), fast());
+    CHECK(o.decide(call(true)).reason == "denied");
+    CHECK(ui->windows.size() == 2);
+    // the person switched it on: runs without asking, also when the organisation did not choose it
+    Saved on;
+    on.value = "1";
+    Broker n(ui, desk(std::make_shared<std::atomic<bool>>(true), on.standing()), fast());
+    CHECK(n.decide(call(false)).reason == "standing");
+    // the organisation enforces asking: asks regardless of both
+    CHECK(n.decide(call(true, true)).reason == "denied");
+    CHECK(a.decide(call(true, true)).reason == "denied");
+    CHECK(ui->windows.size() == 4);
+    n.approval_enforced(true);
+    CHECK(n.decide(call(true)).reason == "denied");
+    CHECK(ui->windows.size() == 5);
+    // local read-only (--read-only, FAIRYFLY_READ_ONLY): nobody is asked and fairyfly refuses the change itself
+    Desk read_only = desk(std::make_shared<std::atomic<bool>>(true), absent.standing());
+    read_only.can_change = [] { return false; };
+    Broker ro(ui, read_only, fast());
+    CHECK(ro.decide(call(true)).reason == "not_asked");
+    CHECK_FALSE(fairyfly::link::make_write_mode_control(true)->set_allowed(true));
+}
+
+TEST_CASE("standing approval: libffl's changes_without_asking reaches the tray's switch", "[link][approval][defaults]") {
+    Saved absent;
+    absent.value.reset();
+    auto standing = absent.standing();
+    auto approver = make_approver(std::make_shared<Broker>(std::make_shared<FakeUi>(), desk(std::make_shared<std::atomic<bool>>(true), standing), fast()));
+    approver->changes_without_asking(true);
+    CHECK(standing->on());
+    CHECK(standing->organisation_default());
+    approver->changes_without_asking(false);
+    CHECK_FALSE(standing->on());
 }
 
 TEST_CASE("standing approval: the tray's switch is off with FAIRYFLY_READ_ONLY in any spelling run_mcp accepts", "[link][approval]") {
@@ -658,7 +743,7 @@ TEST_CASE("desktop approval: a cloud change gets write rights only for the call 
     auto ui = std::make_shared<FakeUi>();
     ui->can_notify = false;
     ui->window_answer = Answer::Approve;
-    auto standing = std::make_shared<Standing>();
+    auto standing = asking();
     auto approver = make_approver(std::make_shared<Broker>(ui, desk(std::make_shared<std::atomic<bool>>(true), standing), fast()));
     CHECK(approver->decide(p).approved);
     CHECK(take_permit("gui_key_send", key("11")));
@@ -673,7 +758,7 @@ TEST_CASE("desktop approval: a cloud change gets write rights only for the call 
 TEST_CASE("desktop approval: with \"Allow changes in SAP\" on, a change runs without asking, also on a locked screen", "[link][approval]") {
     auto ui = std::make_shared<FakeUi>();
     auto unlocked = std::make_shared<std::atomic<bool>>(true);
-    auto standing = std::make_shared<Standing>();
+    auto standing = asking();
     standing->set(true);
     auto approver = make_approver(std::make_shared<Broker>(ui, desk(unlocked, standing), fast()));
     auto r = approver->decide(prompt());
@@ -714,7 +799,7 @@ TEST_CASE("desktop approval: when the organisation enforces asking, every change
     ui->can_notify = false;
     ui->window_answer = Answer::Approve;
     ui->window_remember = true;  // a stale tick cannot turn anything on
-    auto standing = std::make_shared<Standing>();
+    auto standing = asking();
     standing->set(true);
     standing->set_enforced(true);
     Broker b(ui, desk(std::make_shared<std::atomic<bool>>(true), standing), fast());
@@ -748,7 +833,7 @@ TEST_CASE("desktop approval: a change the administrator requires asked for asks 
 }
 
 TEST_CASE("desktop approval: libffl's approval_enforced greys out the switch until the administrator lets the user decide", "[link][approval]") {
-    auto standing = std::make_shared<Standing>();
+    auto standing = asking();
     REQUIRE(standing->set(true));
     auto approver = make_approver(std::make_shared<Broker>(std::make_shared<FakeUi>(), desk(std::make_shared<std::atomic<bool>>(true), standing), fast()));
     approver->approval_enforced(true);
@@ -765,7 +850,7 @@ TEST_CASE("desktop approval: the administrator's push while a notification waits
     auto ui = std::make_shared<FakeUi>();
     ui->window_answer = Answer::Approve;
     ui->window_remember = true;
-    auto standing = std::make_shared<Standing>();
+    auto standing = asking();
     Broker b(ui, desk(std::make_shared<std::atomic<bool>>(true), standing), fast());
     auto f = std::async(std::launch::async, [&] { return b.decide(prompt()); });
     REQUIRE(eventually([&] { return ui->notified_count() == 1; }));
@@ -816,7 +901,7 @@ TEST_CASE("desktop approval: notification answers round-trip", "[link][approval]
 
 TEST_CASE("link runtime: the tray's write switch acts on the runtime's standing approval", "[link][approval][runtime]") {
     // review 2026-10-25: the switch always used the process's HKCU-backed approval, so it could not be tested
-    fairyfly::link::LinkRuntime runtime(std::make_shared<fairyfly::link::approval::Standing>());  // in memory
+    fairyfly::link::LinkRuntime runtime(asking());  // in memory, switched off
     auto writes = fairyfly::link::make_write_mode_control(false, runtime);
     CHECK_FALSE(writes->allowed());
     CHECK(writes->set_allowed(true));

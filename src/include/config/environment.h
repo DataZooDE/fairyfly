@@ -43,6 +43,7 @@ inline constexpr const char* kXdgConfigHome = "XDG_CONFIG_HOME";
 inline constexpr const char* kComputerName = "COMPUTERNAME";
 inline constexpr const char* kHostName = "HOSTNAME";
 inline constexpr const char* kHome = "HOME";
+inline constexpr const char* kAppData = "APPDATA";  // SAP Logon's landscape files (include/sap_logon_entries.h)
 }  // namespace env
 
 /// Trimmed and lower-cased (ASCII): how every switch value is compared.

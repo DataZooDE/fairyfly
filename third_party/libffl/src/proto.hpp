@@ -86,7 +86,10 @@ struct LinkPolicy {
     // The gateway also signs it into each call (grants.approval "always"), which decides that call (link::Agent).
     bool approval_enforced = false;
     bool allow_sap_startup = false;  // admin availability only; each call still needs a signed grant
-    nlohmann::json to_json() const;  // {"v":1,"approval_enforced":bool}
+    // The organisation's approval is "auto" (owner decision 2026-12-08): changes run without asking at the PC unless the
+    // person there switches "Allow changes in SAP" off. Display only; each call is decided by its signed grant.
+    bool changes_without_asking = false;
+    nlohmann::json to_json() const;  // {"v":1,"approval_enforced":bool,"allow_sap_startup":bool,"changes_without_asking":bool}
     static LinkPolicy from_json(const nlohmann::json& j);
 };
 

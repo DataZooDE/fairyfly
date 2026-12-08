@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 
 namespace ffy {
 
@@ -215,6 +217,28 @@ Url parse_url(const std::string& url) {
     if (u.port.empty()) u.port = u.tls() ? "443" : "80";
     if (u.host.empty()) throw Error("bad url (no host): " + url);
     return u;
+}
+
+void write_file_atomic(const std::string& path, std::string_view data) {
+    namespace fs = std::filesystem;
+    const fs::path tmp = path + ".tmp-" + rand_hex(4);  // same directory, so the rename never crosses file systems
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) throw Error("cannot write " + path);
+        f.write(data.data(), std::streamsize(data.size()));
+        if (!f.flush()) {
+            f.close();
+            std::error_code ec;
+            fs::remove(tmp, ec);
+            throw Error("cannot write " + path);
+        }
+    }
+    std::error_code ec;
+    fs::rename(tmp, path, ec);  // atomic on POSIX; on Windows it replaces the file (MoveFileEx)
+    if (ec) {
+        fs::remove(tmp, ec);
+        throw Error("cannot write " + path);
+    }
 }
 
 }  // namespace ffy

@@ -109,7 +109,6 @@ TEST_CASE("config: validation errors carry line numbers", "[config]") {
         {"format: xml\n", "CONFIG_INVALID_VALUE", 1},
         {"- a\n- b\n", "CONFIG_INVALID_STRUCTURE", 1},
         {"server:\n  host: [\n", "CONFIG_PARSE_ERROR", 0},
-        {"mode:\n  read_only: true\n  allow_write: true\n", "CONFIG_CONFLICT", 3},
     };
     for (const auto& c : cases) {
         INFO(c.yaml);
@@ -121,6 +120,32 @@ TEST_CASE("config: validation errors carry line numbers", "[config]") {
         else CHECK(issue->line >= 1);
         CHECK(r.config.values.empty());   // an invalid file yields no partial settings
     }
+}
+
+TEST_CASE("config: read_only and allow_write together only warn; read_only wins", "[config][defaults]") {
+    const auto r = parse_yaml("mode:\n  read_only: true\n  allow_write: true\n");
+    CHECK(r.ok());   // allow_write has no effect since write mode is the default
+    const auto* issue = find_issue(r, "CONFIG_CONFLICT");
+    REQUIRE(issue != nullptr);
+    CHECK(issue->severity == Severity::Warning);
+    CHECK(issue->line == 3);
+    mcp::ServeOptions options;
+    apply_config(r.config, options);
+    CHECK(options.read_only);
+}
+
+TEST_CASE("config: the generated template keeps write mode on; allow_write: false does not switch it off", "[config][defaults]") {
+    const auto r = parse_yaml(config_template());
+    REQUIRE(r.ok());
+    mcp::ServeOptions options;
+    apply_config(r.config, options);
+    CHECK_FALSE(options.read_only);
+    // an old file's "allow_write: false" (the old template wrote it) has no effect: only read_only switches writes off
+    const auto old = parse_yaml("mode:\n  read_only: false\n  allow_write: false\n");
+    REQUIRE(old.ok());
+    mcp::ServeOptions from_old;
+    apply_config(old.config, from_old);
+    CHECK_FALSE(from_old.read_only);
 }
 
 TEST_CASE("config: unknown keys warn, secret-like keys and values are handled", "[config][secret]") {

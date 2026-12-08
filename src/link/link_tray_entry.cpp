@@ -9,6 +9,8 @@
 #include "include/link/link_console.h"
 #include "include/link/link_runner.h"
 #include "include/packaging.h"
+#include "include/sap_scripting_setup.h"
+#include "include/tray/pair_window.h"
 #include "include/tray/proxy_window.h"
 #include "include/tray/tray.h"
 #include "include/tray/tray_win32.h"
@@ -87,6 +89,15 @@ int run_link_tray(const LinkOptions& o, const std::function<cli::CommandHandler&
     tray_services.open_proxy_window = [h = host.get()] {
         tray::show_proxy_window(tray::make_proxy_window_services([h](const std::string& text) { h->balloon("fairyfly link", text); }));
     };
+
+    // "Pair with the fairyfly cloud..." / "Pair again...": the pairing window (QR code, number, the account check); the
+    // unpaired tray starts the link once it has saved the pairing (run_link_with_tray polls it)
+    tray_services.open_pair_window = [h = host.get(), state = o.state_path] {
+        tray::show_pair_window(tray::make_pair_window_services(state, [h](const std::string& text) { h->balloon("fairyfly link", text); }));
+    };
+
+    // SAP GUI Scripting off, or its two script warnings on: offered once, on its own thread (sap_scripting_setup.h)
+    ::fairyfly::scripting::offer_at_tray_start();
 
     tray::TrayPaths paths;
     paths.log_file = log_file;

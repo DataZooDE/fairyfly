@@ -5,7 +5,8 @@
 // no notification can be shown, a deny when nobody answers in time, when the screen is locked or there is no
 // interactive session. Several questions are asked one after another, never together. Approval model v2
 // (2026-10-25): the link tray's "Allow changes in SAP" (Standing) is the standing approval - on, changes run without
-// asking; off (the default), every change asks and a yes approves that change only (the link runs libffl's agent with
+// asking; off, every change asks and a yes approves that change only. Nothing chosen at this desktop: the
+// organisation's choice at sign-up ("changes without asking", its approval "auto") decides (the link runs libffl's agent with
 // approve_window_s 0). The window's "Don't ask again" approves the change and turns the switch on. An organisation
 // that enforces asking turns the switch and the checkbox off. Portable: the Windows UI is
 // src/link/desktop_approval_win32.cpp.
@@ -65,33 +66,44 @@ public:
 };
 
 /// "Allow changes in SAP" in the link tray: the standing approval at this desktop. On: changes run without asking.
-/// Off (the default): every change asks. Saved for the user through load/save (the tray settings in HKCU), so it
-/// survives restarts and updates, and read again for every decision (a console link and the tray share it); without
-/// them it lives in memory. While the organisation enforces asking it counts
-/// as off and cannot be turned on; the saved choice is kept for when the organisation lets the person decide again.
-/// Thread-safe.
+/// Off: every change asks. Whose choice (owner decision 2026-12-08): the person's own, saved for the user through
+/// load/save ("1" on, "0" off; the tray settings in HKCU), always wins; nothing saved: the organisation's choice at
+/// sign-up, "changes without asking" (its approval "auto"): per call from the signed grant
+/// (ApprovalPrompt::changes_without_asking, on_for), for the tray from the pushed link policy
+/// (Approver::changes_without_asking, set_organisation_default). An older gateway sends neither: every change asks.
+/// The saved value is read again for every decision (a console link and the tray share it); without load/save it lives
+/// in memory. While the organisation enforces asking ("always") it counts as off and cannot be turned on; the saved
+/// choice is kept for when the organisation lets the person decide again. Local read-only is decided by the Broker
+/// (Desk::can_change). Thread-safe.
 class Standing {
 public:
     using Load = std::function<std::optional<std::string>()>;
     using Save = std::function<bool(const std::string&)>;
     explicit Standing(Load load = {}, Save save = {});
 
-    bool on() const;        ///< changes run without asking
-    bool saved() const;     ///< the person's choice, also while enforced
+    bool on() const;        ///< changes run without asking, as the tray shows it (organisation's pushed choice)
+    /// For one call: the person's choice, else the organisation's choice signed into the call. Off while enforced.
+    bool on_for(bool changes_without_asking) const;
+    bool saved() const;     ///< the effective choice, also while enforced (own choice, else the organisation's)
+    std::optional<bool> own_choice() const;  ///< the person's explicit choice; nullopt: the organisation decides
+    bool organisation_default() const;       ///< the organisation's "changes without asking", as last pushed
     bool enforced() const;  ///< the organisation: "Always ask at the desktop"
-    /// The tray's switch and the window's "Don't ask again". False when it is enforced (turning on) or the choice could
-    /// not be saved; nothing changes then.
+    /// The tray's switch and the window's "Don't ask again": an explicit choice. False when it is enforced (turning
+    /// on) or the choice could not be saved; nothing changes then.
     bool set(bool on);
     void set_enforced(bool enforced);
+    /// libffl's Approver::changes_without_asking (the link policy pushed on connect and on change).
+    void set_organisation_default(bool changes_without_asking);
 
 private:
-    bool read() const;  ///< the saved choice (load_ every time), under mu_
+    std::optional<bool> read() const;  ///< the saved choice (load_ every time), under mu_
 
     Load load_;
     Save save_;
     mutable std::mutex mu_;
-    bool saved_ = false;  ///< without load_: the choice in memory
+    std::optional<bool> saved_;   ///< without load_: the choice in memory (nothing chosen yet)
     bool enforced_ = false;
+    bool organisation_ = false;   ///< the organisation's "changes without asking"; false until a gateway says so
 };
 
 /// Screen labels of filled fields, by the field name the summary shows ("ctxtDATABROWSE-TABLENAME" -> "Table Name").
@@ -172,6 +184,18 @@ bool any_pending() noexcept;
 /// The named event (per logon session) a process holds while it asks the person: any_pending() of another fairyfly
 /// process sees it, so the MCP server never restarts SAP GUI under the link tray's approval window.
 inline constexpr const wchar_t* kPendingEventName = L"Local\\fairyfly.desktop-approval-pending";
+/// Held while this process asks the person something at the desktop outside a Broker (the startup windows of
+/// include/startup_assistant.h): any_pending() is true meanwhile, so SAP GUI is never restarted under the window.
+class AskingScope {
+public:
+    AskingScope();
+    ~AskingScope();
+    AskingScope(const AskingScope&) = delete;
+    AskingScope& operator=(const AskingScope&) = delete;
+
+private:
+    std::shared_ptr<void> held_;
+};
 
 class Broker {
 public:
@@ -186,6 +210,8 @@ public:
     /// The organisation's setting as the gateway pushes it (libffl Approver::approval_enforced, the link's connection
     /// thread): "Always ask at the desktop" turns "Allow changes in SAP" off until it lets the person decide again.
     void approval_enforced(bool enforced);
+    /// The organisation's "changes without asking" as the gateway pushes it (libffl Approver::changes_without_asking).
+    void changes_without_asking(bool on);
 
 private:
     Request build(const ffy::link::ApprovalPrompt& p, uint64_t id) const;

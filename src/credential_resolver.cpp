@@ -83,13 +83,15 @@ ResultT<ResolvedLogin> resolve_login_credentials(const LoginSource& source,
                     for (std::size_t i = 1; i < problems.size(); ++i) what += " and " + problems[i];
                     std::string user = valid_sap_user(stored->meta.username) ? shell_argument(stored->meta.username) : "<USER>";
                     if (user == "<name>") user = "<USER>";
-                    return failure("CREDENTIALS_INCOMPLETE",
+                    auto incomplete = failure("CREDENTIALS_INCOMPLETE",
                                    "Stored credentials for '" + name + "' have " + what +
                                        "; the entry was probably edited outside fairyfly",
                                    nlohmann::json::array(
                                        {"fairyfly credentials set " + shell_argument(name) + " --user " + user + " --client <CLIENT>",
                                         "Edit fairyfly entries only with `fairyfly credentials set`: the Windows "
                                         "Credential Manager window removes the SAP client"}));
+                    incomplete.error["connection"] = name;   // the credential name (no secret): the tray can ask for it
+                    return incomplete;
                 }
                 Resolved result;
                 result.status = Resolved::Status::Success;
@@ -108,10 +110,12 @@ ResultT<ResolvedLogin> resolve_login_credentials(const LoginSource& source,
     }
 
     const std::string shown = shell_argument(name);
-    return failure("CREDENTIALS_NOT_FOUND",
-                   name.empty() ? "No credentials given and no connection name to look them up by"
-                                : "No stored credentials for connection '" + name + "'",
-                   nlohmann::json::array({"fairyfly credentials set " + shown}));
+    auto missing = failure("CREDENTIALS_NOT_FOUND",
+                           name.empty() ? "No credentials given and no connection name to look them up by"
+                                        : "No stored credentials for connection '" + name + "'",
+                           nlohmann::json::array({"fairyfly credentials set " + shown + " --user <USER> --client <CLIENT>"}));
+    if (!name.empty()) missing.error["connection"] = name;   // the credential name (no secret): the tray can ask for it
+    return missing;
 }
 
 } // namespace fairyfly::cred

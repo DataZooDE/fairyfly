@@ -336,6 +336,65 @@ TEST_CASE("link pair: the account check reaches the given stream and 'no' saves 
     CHECK_FALSE(std::filesystem::exists(o.state_path));
 }
 
+TEST_CASE("link pair: a window gets the gateway, the code and the number, and the account check; yes saves", "[link][pair][pair-window]") {
+    FakePairing gw;
+    gw.release();
+    auto gk = ffy::ec_generate();
+    gw.collect_result = {{"device_id", "dev-1"}, {"tenant", "t-1"}, {"tenant_name", "Acme Purchasing"}, {"email", "pat@acme.example"},
+                         {"email_verified", true}, {"provider", "google"}, {"issuer", "https://fairyfly.io"},
+                         {"link_url", "wss://fairyfly.io/link"}, {"gateway_keys", json::array({ffy::jwk_from_ec(gk).to_json()})}};
+    std::ostringstream out;
+    std::istringstream in;   // nothing typed: the window answers
+    std::atomic<bool> stop{false};
+    LinkOptions o;
+    o.gateway = gw.url();
+    const TempDir dir("pair-window");
+    o.state_path = (dir / "state.json").string();
+    std::string contacted, asked;
+    PairShown shown;
+    int shown_calls = 0;
+    PairIo io{&out, &in, &stop};
+    io.on_contacting = [&](const std::string& g) { contacted = g; };
+    io.on_shown = [&](const PairShown& s) { shown = s; ++shown_calls; };
+    io.confirm = [&](const std::string& text) { asked = text; return true; };
+    auto result = link_pair(o, io);
+    REQUIRE(result.status == fairyfly::Result::Status::Success);
+    CHECK(contacted == gw.url());
+    CHECK(shown_calls == 1);
+    CHECK(shown.gateway == gw.url());
+    CHECK(shown.code == "QX7-K9M");
+    CHECK(shown.match == "42");   // two digits stay as they are; six are grouped (format_pairing_number)
+    CHECK(shown.link == kLink);
+    CHECK(shown.expires_in == 600);
+    CHECK(shown.qr.size > 0);
+    CHECK_THAT(asked, StartsWith("This desktop will act for pat@acme.example"));
+    CHECK_THAT(asked, ContainsSubstring("Acme Purchasing"));
+    CHECK_THAT(out.str(), !ContainsSubstring("Type yes to confirm"));   // the console was not asked
+    CHECK(std::filesystem::exists(o.state_path));
+    CHECK(result.data["organisation"] == "Acme Purchasing");
+}
+
+TEST_CASE("link pair: a window's no saves nothing", "[link][pair][pair-window]") {
+    FakePairing gw;
+    gw.release();
+    auto gk = ffy::ec_generate();
+    gw.collect_result = {{"device_id", "dev-1"}, {"tenant", "t-1"}, {"tenant_name", "Acme"}, {"email", "pat@acme.example"},
+                         {"email_verified", true}, {"provider", "google"}, {"issuer", "https://fairyfly.io"},
+                         {"link_url", "wss://fairyfly.io/link"}, {"gateway_keys", json::array({ffy::jwk_from_ec(gk).to_json()})}};
+    std::ostringstream out;
+    std::istringstream in("yes\n");   // typed in a console: ignored, the window decides
+    std::atomic<bool> stop{false};
+    LinkOptions o;
+    o.gateway = gw.url();
+    const TempDir dir("pair-window-no");
+    o.state_path = (dir / "state.json").string();
+    PairIo io{&out, &in, &stop};
+    io.confirm = [](const std::string&) { return false; };
+    auto result = link_pair(o, io);
+    CHECK(result.error["code"] == "PAIRING_NOT_CONFIRMED");
+    CHECK_FALSE(std::filesystem::exists(o.state_path));
+}
+
 // ---- link pair: the service's address and the next step ---------------------------------------------------------
 
 TEST_CASE("link pair: https://fairyfly.io is prefilled; --gateway and FAIRYFLY_LINK_GATEWAY override it", "[link][pair]") {

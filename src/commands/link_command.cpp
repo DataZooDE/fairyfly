@@ -35,10 +35,12 @@ Example: fairyfly link status
     run_cmd_ = add_leaf(app, {"link", "run"});
     run_cmd_->footer(R"HELP(Usage notes:
 Connects to the gateway (outbound WebSocket) and serves the AI assistant's tool calls through
-fairyfly's own MCP dispatcher. Every change needs the gateway's grant and an approval at this
-desktop (a notification: Approve, Deny or Details; no answer in 45 s, a locked screen or no
-interactive session deny it), unless "Allow changes in SAP" is on in the link tray: then changes
-run without asking. --read-only refuses every change. Calls are audited with audit_source "link".
+fairyfly's own MCP dispatcher. Every change needs the gateway's grant. With "Allow changes in SAP"
+on (the person's choice in the link tray, or, until they choose, the organisation's "changes
+without asking") changes run without asking; otherwise, and always when the organisation requires
+asking, each change is approved at this desktop (a notification: Approve, Deny or Details; no
+answer in 45 s, a locked screen or no interactive session deny it).
+--read-only refuses every change. Calls are audited with audit_source "link".
 Stop with Ctrl+C.
 --tray runs the link alone in the system tray (Pause/Resume, Allow changes in SAP, Health check,
 Quit); it needs no
@@ -46,7 +48,7 @@ MCP server and no HTTP endpoint. --install-autostart registers it, with the same
 Example: fairyfly link run
 Example: fairyfly link run --tray --install-autostart
 )HELP");
-    run_cmd_->add_flag("--allow-write", options_.allow_write, "No effect: changes are possible, each approved at this desktop (kept for old command lines)");
+    run_cmd_->add_flag("--allow-write", options_.allow_write, "No effect (kept for old command lines): changes are possible; whether they ask follows \"Allow changes in SAP\"");
     run_cmd_->add_option("--tools", tools_filter_, "Only these tool families, e.g. session,screen");
     run_cmd_->add_option("--approve", options_.approve, "Approval of changes: desktop (notification and approval window) | no (every change is denied)")
         ->check(CLI::IsMember({"desktop", "no"}));

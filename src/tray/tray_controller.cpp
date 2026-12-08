@@ -82,7 +82,9 @@ std::filesystem::path log_directory(const std::function<std::string(const char*)
 // ---- Controller ----------------------------------------------------------------------------------
 TrayController::TrayController(mcp::IServerControl& control, IServerRunner* runner, TrayServices services,
                                TrayPaths paths, TrayState state)
-    : control_(control), runner_(runner), services_(services), paths_(std::move(paths)), state_(std::move(state)) {}
+    : control_(control), runner_(runner), services_(services), paths_(std::move(paths)), state_(std::move(state)) {
+    if (services_.open_pair_window) state_.pair_window = true;
+}
 
 TrayMenuModel TrayController::menu() {
     auto model = build_menu(control_.status(), state_);
@@ -167,14 +169,22 @@ void TrayController::on_action(TrayAction action) {
     case TrayAction::ToggleReadOnly: {
         if (state_.hard_read_only) break;
         const bool currently_read_only = control_.status().read_only;
+        bool changed = false;
         if (currently_read_only) {
             // Turning the guard OFF lets clients change SAP data: always ask.
             const bool yes = services_.host &&
                              services_.host->confirm("fairyfly MCP", "Allow the MCP server to change SAP data?");
-            if (yes) control_.set_read_only(false);
+            if (yes) {
+                control_.set_read_only(false);
+                changed = true;
+            }
         } else {
             control_.set_read_only(true);
+            changed = true;
         }
+        // remembered for the next start of this tray (write mode is the default since 2026.12)
+        if (changed && services_.settings && !services_.settings->set(kMcpReadOnlySetting, currently_read_only ? "0" : "1"))
+            notify("Could not save \"Read-only mode\" for the next start of the tray.");
         break;
     }
     case TrayAction::OpenLog: open(paths_.log_file, "log"); break;
@@ -182,7 +192,11 @@ void TrayController::on_action(TrayAction action) {
     case TrayAction::OpenConfig: open(paths_.config_file, "config file"); break;
     case TrayAction::TokenList: console({"mcp", "token", "list"}); break;
     case TrayAction::TokenCreate: console({"mcp", "token", "create"}); break;
-    case TrayAction::LinkPair: console({"link", "pair"}); break;
+    case TrayAction::LinkPair:
+        // the pairing window (returns when it is closed); without one, `link pair` in a console
+        if (services_.open_pair_window) services_.open_pair_window();
+        else console({"link", "pair"});
+        break;
     case TrayAction::UpdateCheck: console({"update", "check"}); break;
     case TrayAction::LinkStatus: console({"link", "status"}); break;
     case TrayAction::LinkStart:   // the link tray: its own icon and Quit; it reads the pairing state

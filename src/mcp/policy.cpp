@@ -16,7 +16,12 @@ bool is_true(const json& v) {
 }
 
 std::string allow_write_hint(const Policy& policy) {
-    return policy.allow_write_hint.empty() ? "ask the user to restart it with `mcp --allow-write`" : policy.allow_write_hint;
+    // Write mode is the default since 2026.12: a read-only server was switched to read-only on purpose at the desktop.
+    return policy.allow_write_hint.empty()
+               ? "the person at the desktop switched it to read-only (`mcp --read-only`, mode.read_only in mcp.yaml, "
+                 "FAIRYFLY_READ_ONLY=1 or the MCP tray's \"Read-only mode\"); ask them to untick \"Read-only mode\" in the "
+                 "fairyfly tray or restart it without that setting, or continue with reading only"
+               : policy.allow_write_hint;
 }
 
 PolicyDecision refuse(const char* code, const std::string& message) {

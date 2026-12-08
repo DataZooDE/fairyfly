@@ -22,6 +22,8 @@
 #include "include/mcp/screen_refs.h"
 #include "include/mcp/types.h"
 
+namespace fairyfly::startup { class Assistant; }
+
 namespace fairyfly::mcp {
 
 /// ToolProvider that maps tool calls onto CLI argv via the catalog, checks policy, invokes the
@@ -67,6 +69,11 @@ public:
     /// logged and ignored.
     using BeforeCall = std::function<std::shared_ptr<void>()>;
     void set_before_call(BeforeCall hook) { before_call_ = std::move(hook); }
+    /// After a failed call whose code the client's SAP GUI Scripting settings may explain (NO_SESSIONS, ...): offers
+    /// the fix on the desktop (tray and link processes) and returns a hint for the assistant, or nullopt
+    /// (include/sap_scripting_setup.h hint_after_failure). The error code is never changed.
+    using ScriptingCheck = std::function<std::optional<std::string>(const std::string& code, bool backend_scripting_disabled)>;
+    void set_scripting_check(ScriptingCheck check) { scripting_check_ = std::move(check); }
     using StartupPolicyProvider = std::function<startup::Policy()>;
     using SapLogonStarter = std::function<Result(const startup::Policy&, const std::function<bool()>&)>;
     using LoginSubmitGuardOverride = std::function<void(std::function<Result(const std::string&)>)>;
@@ -77,6 +84,10 @@ public:
         sap_logon_starter_ = std::move(starter);
         startup_attempts_ = std::move(attempts);
     }
+    /// Tray and link processes: asks the person at the desktop for a missing default SAP connection or missing SAP
+    /// logon details during an automatic startup (include/startup_assistant.h), then prepares the session again.
+    /// Null (stdio, headless): the call returns SAP_AUTOSTART_DEFAULT_MISSING / CREDENTIALS_* as before.
+    void set_startup_assistant(std::shared_ptr<startup::Assistant> assistant) { startup_assistant_ = std::move(assistant); }
     /// Issue #155: what the dispatcher may do when SAP GUI ignores every navigation (see hang_detector.h). All optional.
     struct HangRecovery {
         std::function<json()> probe;                   ///< frontend evidence: native dialogs, wnd[0] enabled/hung
@@ -189,6 +200,9 @@ private:
     std::shared_ptr<ScreenRefStore> screen_refs_ = std::make_shared<ScreenRefStore>();
     /// Owner mode: an HTTP call on an endpoint that is limited to exact SAP identities (--owner-identity).
     bool owner_mode(const CallContext& ctx) const { return ctx.http && !policy_.owner_sap_identities.empty(); }
+    /// The caller sits at this desktop: the cloud link (the person's own paired desktop), stdio, or an HTTP client
+    /// whose socket peer is loopback. Only such calls may open the desktop's windows (startup, SAP GUI Scripting).
+    static bool at_this_desktop(const CallContext& ctx);
     /// After a call of a token with a T-code allowlist: the transaction the session ended in. Outside the allowlist the
     /// token's screen tools are blocked until gui_transaction_start opens an allowed one; true then. Also keeps or
     /// clears the selection-input initial screen.
@@ -360,10 +374,12 @@ private:
     std::shared_ptr<KeyedRateLimiter> keyed_limiter_ = std::make_shared<KeyedRateLimiter>();
     SapFactsProvider facts_provider_;
     BeforeCall before_call_;
+    ScriptingCheck scripting_check_;
     StartupPolicyProvider startup_policy_;
     SapLogonStarter sap_logon_starter_;
     LoginSubmitGuardOverride login_submit_guard_override_;
     std::shared_ptr<startup::LoginAttempts> startup_attempts_;
+    std::shared_ptr<startup::Assistant> startup_assistant_;
     std::optional<startup::Policy> preparing_startup_;
     hang::Detector hang_detector_;
     HangRecovery hang_recovery_;
@@ -395,6 +411,8 @@ private:
     std::string preparing_identity_;
     Result prepare_implicit_session(const CallContext& ctx, std::optional<audit::SapFacts>& ready_facts,
                                     const std::string& expected_identity = "");
+    Result prepare_implicit_session_once(const CallContext& ctx, std::optional<audit::SapFacts>& ready_facts,
+                                    const std::string& expected_identity);
     ConnectionSnapshotProvider connection_snapshot_provider_;
     OwnerSessionListingProvider owner_session_listing_provider_;
     SessionTargetResolver target_resolver_;

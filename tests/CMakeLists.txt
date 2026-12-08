@@ -88,6 +88,7 @@ add_executable(unit_tests
     unit/test_system_proxy.cpp
     unit/test_proxy_config.cpp
     unit/test_proxy_cli.cpp
+    unit/test_pair_window.cpp
     unit/test_proxy_sources_win32.cpp
     unit/test_update_version.cpp
     unit/test_packaging.cpp
@@ -103,6 +104,8 @@ add_executable(unit_tests
     unit/test_mcp_doctor.cpp
     unit/test_mcp_setup.cpp
     unit/test_tray.cpp
+    unit/test_startup_assistant.cpp
+    unit/test_sap_scripting_setup.cpp
     unit/test_tray_close.cpp
     unit/test_tray_win32.cpp
     unit/test_mcp_tray_runner.cpp

@@ -151,7 +151,7 @@ connection restrictions broad enough that the probe can detect an unintended
 foreign window. Also create a separate short-lived token per account with
 `--scope session.attach` and without `--read-only`, so a foreign attach denial
 cannot be explained by the read-only cap. Configure the tray endpoint to allow
-session attach (`--allow-write` or its tray setting), with no
+session attach (write mode, the default; the tray's "Read-only mode" unticked), with no
 `FAIRYFLY_READ_ONLY=1` hard cap. Put distinct visible transaction or
 screen text in the two windows. The script reads screens and attempts only an
 explicit foreign session path; it does not navigate or change SAP data. Use
@@ -301,7 +301,7 @@ What it presses: it navigates with `/nSM37` and `/n`, reads and captures the scr
 ~~~powershell
 # plan only, spawns nothing
 powershell -NoProfile -File tests\integration\mcp_smoke.ps1 -DryRun
-# full run (read-only server, write-mode server, env hard-cap server)
+# full run (--read-only server, write-mode server, env hard-cap server)
 powershell -NoProfile -File tests\integration\mcp_smoke.ps1
 # without the --allow-write and FAIRYFLY_READ_ONLY servers
 powershell -NoProfile -File tests\integration\mcp_smoke.ps1 -SkipWriteMode -AuditFile scratch\mcp-audit.jsonl
@@ -311,7 +311,7 @@ Parameters: `-Exe`, `-AuditFile` (default a temp file; the write and cap servers
 
 ## HTTP MCP smoke test (mcp_http_smoke.ps1)
 
-`tests\integration\mcp_http_smoke.ps1` starts `fairyfly mcp --http --no-tls` (http.sys, plain HTTP, loopback only) on the fixed port 18383 (a read-only server, an `--allow-write` server, and a server with `--allow-ip 203.0.113.0/24`), creates temporary bearer tokens with `mcp token create` and checks the HTTP surface over `Invoke-WebRequest`: 401/405/415/404, both protocol eras, `tools/list` order, a real `gui_screen_read`, `SCOPE_DENIED`, `TCODE_DENIED` (SM50 allowed, SE16 refused), `RATE_LIMITED`, revocation within 6 s, SSE framing, that a spoofed `X-Forwarded-For` is ignored (`http.xff_ignored`, `http.forwarded_cannot_bypass_ip`: the token `--ip` binding uses the real peer address), that the server `--allow-ip` list never locks out loopback (`http.allow_ip_loopback_always`), the audit fields (`principal`, `transport: http`, `remote_addr`, no token string) and a clean Ctrl+C shutdown. Readiness is an HTTP request answered with 405, not a TCP connect. Deployment guide: [docs/MCP_REMOTE.md](../../docs/MCP_REMOTE.md).
+`tests\integration\mcp_http_smoke.ps1` starts `fairyfly mcp --http --no-tls` (http.sys, plain HTTP, loopback only) on the fixed port 18383 (a `--read-only` server, a write-mode server, and a server with `--allow-ip 203.0.113.0/24`), creates temporary bearer tokens with `mcp token create` and checks the HTTP surface over `Invoke-WebRequest`: 401/405/415/404, both protocol eras, `tools/list` order, a real `gui_screen_read`, `SCOPE_DENIED`, `TCODE_DENIED` (SM50 allowed, SE16 refused), `RATE_LIMITED`, revocation within 6 s, SSE framing, that a spoofed `X-Forwarded-For` is ignored (`http.xff_ignored`, `http.forwarded_cannot_bypass_ip`: the token `--ip` binding uses the real peer address), that the server `--allow-ip` list never locks out loopback (`http.allow_ip_loopback_always`), the audit fields (`principal`, `transport: http`, `remote_addr`, no token string) and a clean Ctrl+C shutdown. Readiness is an HTTP request answered with 405, not a TCP connect. Deployment guide: [docs/MCP_REMOTE.md](../../docs/MCP_REMOTE.md).
 
 Dev reservation (one time, elevated, required): http.sys has no ephemeral ports and needs a URL reservation for every non-elevated listener, even on loopback, so the port is fixed and the reservation must exist:
 
@@ -377,7 +377,7 @@ Isolation: a temp config (`-c`), a temp audit file (`FAIRYFLY_AUDIT_FILE`) and t
 `powershell -File tests/integration/hung_gui_live.ps1 [-Exe build\Release\fairyfly.exe]`: one logged-on session of the
 local default connection on SAP Easy Access, credential in Windows Credential Manager, nobody working in SAP. Checks
 that a responsive GUI and inactive keys never raise `SAP_GUI_UNRESPONSIVE`, that `gui_session_restart` is refused
-without `--allow-sap-startup` (saplogon.exe keeps its PID) and, with it, ends SAP GUI, logs on again and leaves a
+with `--no-sap-startup` (saplogon.exe keeps its PID) and, with automatic SAP startup on (the default), ends SAP GUI, logs on again and leaves a
 usable session. It ENDS SAP GUI. The automatic trip is unit-tested only (no reliable way to hang SAP GUI on purpose).
 
 ## sap_gui_gaps_live.ps1 (issue #158)
@@ -397,5 +397,5 @@ F12, the editor settings are never saved); an unknown menu entry names the segme
 `powershell -File tests/integration/blocked_call_live.ps1 [-Exe build\Release\fairyfly.exe]`: same prerequisites as
 hung_gui_live.ps1. A server stall (SE37 test of the standard function module ENQUE_SLEEP, 45 s) must end in
 `SAP_SERVER_NOT_RESPONDING` without a restart; a frozen frontend (saplogon.exe suspended by the script) must end in
-`SAP_GUI_NOT_RESPONDING` without `--allow-sap-startup` (resumed afterwards) and in `SAP_GUI_RESTARTED` plus a newly
-prepared session with it. It ENDS SAP GUI.
+`SAP_GUI_NOT_RESPONDING` with `--no-sap-startup` (resumed afterwards) and in `SAP_GUI_RESTARTED` plus a newly
+prepared session with automatic SAP startup on (the default). It ENDS SAP GUI.

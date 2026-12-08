@@ -17,7 +17,7 @@ std::string who(const LinkView& link) { return link.organisation + " (" + link.a
 std::vector<std::string> mcp_tray_args() { return {"mcp", "--tray", "--http"}; }
 
 TrayMenuModel build_link_menu(const LinkView& link, const LinkWritesView& writes, const McpTrayView& mcp,
-                              const AutostartView& autostart, bool self_update, bool proxy_window) {
+                              const AutostartView& autostart, bool self_update, bool proxy_window, bool pair_window) {
     TrayMenuModel model;
     if (link.state == link::state::kConnected) model.icon = IconState::Running;
     else if (link.state == link::state::kPaused) model.icon = IconState::Warning;
@@ -42,6 +42,8 @@ TrayMenuModel build_link_menu(const LinkView& link, const LinkWritesView& writes
             // the standing approval: on, changes run without asking; off, every change asks at this desktop
             const std::string label = writes.locked     ? "Allow changes in SAP (off: FAIRYFLY_READ_ONLY / --read-only)"
                                       : writes.enforced ? "Allow changes in SAP (off: Approval is required by your administrator)"
+                                      : writes.organisation ? (writes.allowed ? "Allow changes in SAP (on: set by your organisation)"
+                                                                              : "Allow changes in SAP (off: set by your organisation)")
                                                         : "Allow changes in SAP";
             MenuItem allow = item(label, TrayAction::LinkToggleWrites, !writes.locked && !writes.enforced);
             allow.checkable = true;
@@ -49,11 +51,12 @@ TrayMenuModel build_link_menu(const LinkView& link, const LinkWritesView& writes
             model.items.push_back(std::move(allow));
         }
         model.items.push_back(item("Health check (console)", TrayAction::LinkStatus));
-        model.items.push_back(item("Pair again (console)", TrayAction::LinkPair));
+        model.items.push_back(item(pair_window ? "Pair again..." : "Pair again (console)", TrayAction::LinkPair));
     } else {
         model.items.push_back(item("Not paired with the fairyfly cloud yet", TrayAction::None, false));
         model.items.push_back(separator());
-        model.items.push_back(item("Pair with the fairyfly cloud... (console)", TrayAction::LinkPair));
+        model.items.push_back(item(pair_window ? "Pair with the fairyfly cloud..." : "Pair with the fairyfly cloud... (console)",
+                                   TrayAction::LinkPair));
     }
     if (proxy_window) model.items.push_back(item(kProxyMenuItem, TrayAction::ProxySettings));
     if (mcp.available) {
@@ -106,6 +109,7 @@ LinkWritesView LinkTrayController::writes_view() {
     v.allowed = services_.writes->allowed();
     v.locked = services_.writes->locked();
     v.enforced = services_.writes->enforced();
+    v.organisation = services_.writes->from_organisation();
     return v;
 }
 
@@ -126,7 +130,7 @@ AutostartView LinkTrayController::autostart_view() {
 
 TrayMenuModel LinkTrayController::menu() {
     auto model = build_link_menu(link_, writes_view(), mcp_view(), autostart_view(), services_.self_update,
-                                 static_cast<bool>(services_.open_proxy_window));
+                                 static_cast<bool>(services_.open_proxy_window), static_cast<bool>(services_.open_pair_window));
     append_sap_startup_menu(model, services_.settings);
     return model;
 }
@@ -195,7 +199,11 @@ void LinkTrayController::on_action(TrayAction action) {
         break;
     }
     case TrayAction::LinkStatus: console({"link", "status"}); break;
-    case TrayAction::LinkPair: console({"link", "pair"}); break;
+    case TrayAction::LinkPair:
+        // the pairing window (returns when it is closed); without one, `link pair` in a console
+        if (services_.open_pair_window) services_.open_pair_window();
+        else console({"link", "pair"});
+        break;
     case TrayAction::StartMcpServer: {
         // one MCP tray per user: its own guard says whether it runs (the menu may be older than that)
         if (services_.mcp_tray && services_.mcp_tray->exists()) {
@@ -250,8 +258,10 @@ int run_link_with_tray(const std::function<int()>& run_link, LinkTrayServices se
     if (services.link && !services.link->view().paired) {
         spdlog::info("link tray: this desktop is not paired yet; waiting for `fairyfly link pair`");
         spdlog::default_logger()->flush();
-        services.host->balloon("fairyfly link", "This desktop is not paired yet. Click the fairyfly icon and choose "
-                                                "\"Pair with the fairyfly cloud...\".");
+        services.host->balloon("fairyfly link", std::string("This desktop is not paired yet. Click the fairyfly icon and choose "
+                                                            "\"Pair with the fairyfly cloud...\"") +
+                                                    (services.open_pair_window ? ": a window shows a QR code to scan with your phone."
+                                                                               : "."));
         while (!controller.quit_requested() && !services.link->view().paired)
             std::this_thread::sleep_for(services.pairing_poll);
         if (controller.quit_requested()) return 0;

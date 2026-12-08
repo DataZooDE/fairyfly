@@ -23,7 +23,7 @@ public:
                    std::function<cli::CommandHandler*()> peek, RunMcpFunction run_fn)
         : run_fn_(std::move(run_fn)), options_(std::move(options)), get_handler_(std::move(get_handler)), global_(std::move(global)), sink_(sink),
           peek_(std::move(peek)) {
-        read_only_ = !options_.allow_write || options_.read_only;
+        read_only_ = options_.read_only;   // write mode is the default; --read-only / mode.read_only / the checkbox turn it off
     }
 
     int run_blocking() override {

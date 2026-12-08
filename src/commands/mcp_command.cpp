@@ -23,15 +23,17 @@ CLI::App* McpCommand::setup_cli(CLI::App& app) {
     cmd_->footer(R"HELP(Usage notes:
 Starts an MCP server; this is a long-running command.
 For agents using MCP, inspect tools/list and their schemas. Tool families can be filtered.
-Read-only guard mode is the server default; HTTP requires token/config setup.
+Write mode is the server default (since 2026.12); --read-only or FAIRYFLY_READ_ONLY=1 switch it off.
+HTTP requires token/config setup.
 Examples:
   fairyfly mcp --tools session,connection,screen,element,transaction
   fairyfly mcp tools --markdown
 )HELP");
     cmd_->add_flag("--read-only", options_.read_only,
-                   "Read-only guard mode, on unless --allow-write: state-changing actions are refused, write tools are hidden; FAIRYFLY_READ_ONLY=1 forces it");
+                   "Read-only guard mode: state-changing actions are refused, write tools are hidden (otherwise write mode); FAIRYFLY_READ_ONLY=1 forces it");
     cmd_->add_flag("--allow-write", options_.allow_write,
-                   "Enable write mode: expose gui_element_fill, allow multiple_logon=end and close_session, turn the read-only guard off");
+                   with_default("No effect since 2026.12: write mode is on unless --read-only (kept for old command lines)",
+                                "mode.allow_write"));
     cmd_->add_option("--default-connection", default_connection_,
                      "Connection index used when a tool call omits 'connection'");
     cmd_->add_option("--format", options_.format, with_default("Text format of tool results: markdown or json", "format"))

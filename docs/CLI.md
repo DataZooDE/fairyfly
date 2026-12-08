@@ -36,6 +36,7 @@ These work before and after the command: `fairyfly screen read --read-only` is t
 | `--read-only` | Refuse state-changing actions (see [Read-only guard](#read-only-guard)). Also `FAIRYFLY_READ_ONLY=1`. |
 | `--log-level LEVEL`, `-v` | Log verbosity on stderr (`error` is the default; `info`, `debug`; `-v` = debug). |
 | `--verbose-errors` | Add detailed suggestions to error results. |
+| `--no-sap-startup` | Do not start and log on to the default SAP system (`fairyfly session default NAME`) when a command needs a session and none is open. Automatic startup is on by default since 2026.12; `--allow-sap-startup` is still accepted and has no effect. See [On-demand startup](MCP.md#on-demand-startup). |
 | `--no-audit`, `--audit-required` | Turn the audit trail off for this run, or fail when it cannot be written. |
 | `--version` | Print the version. |
 

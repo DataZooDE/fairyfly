@@ -529,6 +529,14 @@ public:
             return std::nullopt;
         return com::wide_to_utf8(buffer);
     }
+    SettingRead read(const std::string& name) override {
+        wchar_t buffer[512];
+        DWORD size = sizeof(buffer);
+        const LSTATUS rc = RegGetValueW(HKEY_CURRENT_USER, kSubKey, utf8_to_wide(name).c_str(), RRF_RT_REG_SZ, nullptr, buffer, &size);
+        if (rc == ERROR_SUCCESS) return {SettingRead::State::Value, com::wide_to_utf8(buffer)};
+        if (rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND) return {};
+        return {SettingRead::State::Unreadable, {}};   // access denied, another value type, too long
+    }
     bool set(const std::string& name, const std::string& value) override {
         const std::wstring v = utf8_to_wide(value);
         return RegSetKeyValueW(HKEY_CURRENT_USER, kSubKey, utf8_to_wide(name).c_str(), REG_SZ, v.c_str(),

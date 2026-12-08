@@ -133,7 +133,7 @@ struct ServerOptions {
 /// Effective runtime policy used by the dispatcher/policy/shaper (after env cap and flags).
 struct Policy {
     bool read_only = true;                   ///< write tools hidden and refused
-    bool allow_write = false;                ///< explicit opt-in that turned read_only off
+    bool allow_write = false;                ///< the effective write mode (!read_only); fail-safe struct default
     std::optional<int> default_connection;   ///< used when a tool call omits "connection"
     std::string default_format = "markdown"; ///< "markdown" | "json" for text-y tools
     std::size_t max_result_chars = 60000;    ///< truncation cap for text results
@@ -157,7 +157,9 @@ struct Policy {
 /// Parsed options of `fairyfly mcp` (raw CLI values, before the env cap is applied).
 struct ServeOptions {
     bool startup_tray_mode = false; ///< internal: use shared local startup checkbox instead of headless CLI opt-in
-    bool read_only = false;
+    bool read_only = false;   ///< --read-only / mode.read_only: the only switch that turns write mode off
+    /// --allow-write / mode.allow_write: no effect since 2026.12 (write mode is the default); kept so old command
+    /// lines and mcp.yaml files keep working (false, so `mcp config show` does not present it as active).
     bool allow_write = false;
     std::optional<int> default_connection;
     std::string format = "markdown";

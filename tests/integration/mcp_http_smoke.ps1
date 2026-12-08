@@ -102,7 +102,7 @@ $Plan = @(
     "tokens: <prefix>-main (session,connection,screen,transaction), -screen (screen), -tcode (--tcode $AllowedTcode),",
     '        -rate (--rate 3), -revoke, -ro (session,screen,element); all --read-only; revoked and deleted in finally',
     '        -ipok (--ip 127.0.0.1), -ipnet (--ip 203.0.113.0/24) for the X-Forwarded-For checks',
-    "server 1: mcp --http --no-tls --mcp-port $Port (read-only), FAIRYFLY_AUDIT_FILE=<AuditFile>, temp yaml",
+    "server 1: mcp --http --no-tls --read-only --mcp-port $Port (read-only), FAIRYFLY_AUDIT_FILE=<AuditFile>, temp yaml",
     '  (readiness = HTTP GET /mcp answering 405; BIND_FAILED no_url_reservation -> print the netsh command, exit 2)',
     '  server.banner                  banner: "endpoint: http://127.0.0.1:<port>/mcp", "plain HTTP (loopback only)", read-only guard',
     '  http.no_token_401              401 AUTH_REQUIRED + WWW-Authenticate',
@@ -433,7 +433,7 @@ try {
     # Server 1: read-only
     # ======================================================================================================
     Write-Host ('== server 1: mcp --http {2} (read-only) on 127.0.0.1:{0}, audit file {1}' -f $script:Port, $AuditFile, $A_NoTlsFlag)
-    $s1 = Start-HttpServer '' $AuditFile 'ro'
+    $s1 = Start-HttpServer '--read-only' $AuditFile 'ro'   # write mode is the default since 2026.12
 
     Check 'server.banner' {
         $deadline = (Get-Date).AddSeconds(5)

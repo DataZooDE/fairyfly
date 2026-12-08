@@ -127,7 +127,7 @@ std::vector<ClientSnippet> build_client_configs(const ClientConfigOptions& o) {
     }
     if (all || o.stdio) {
         out.push_back({"stdio", "Local stdio (no network, no token)",
-                       "fairyfly must be on PATH (or use its full path). Add --allow-write to args for write mode.",
+                       "fairyfly must be on PATH (or use its full path). Write mode is the default; add --read-only to args for a read-only server.",
                        stdio_local(o)});
     }
     return out;

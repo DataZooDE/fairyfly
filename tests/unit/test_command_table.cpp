@@ -83,6 +83,17 @@ TEST_CASE("CLI accepts startup opt in and local default configuration", "[comman
     CHECK(dry_parse({"session", "default"}).ok);
 }
 
+TEST_CASE("CLI: automatic SAP startup is on by default, --no-sap-startup switches it off", "[command_table][startup][defaults]") {
+    CHECK(dry_parse({"screen", "read"}).global.allow_sap_startup);
+    CHECK(dry_parse({"--allow-sap-startup", "screen", "read"}).global.allow_sap_startup);   // kept for old command lines
+    const auto off = dry_parse({"--no-sap-startup", "screen", "read"});
+    CHECK(off.ok);
+    CHECK_FALSE(off.global.allow_sap_startup);
+    CHECK_FALSE(dry_parse({"screen", "read", "--no-sap-startup"}).global.allow_sap_startup);   // also after the verb
+    CHECK_FALSE(dry_parse({"mcp", "--no-sap-startup"}).global.allow_sap_startup);
+    CHECK_FALSE(dry_parse({"link", "run", "--no-sap-startup"}).global.allow_sap_startup);
+}
+
 TEST_CASE("command table: tool names, families and uniqueness", "[command_table]") {
     std::set<std::string> paths, tools;
     std::set<std::string> known_families;
@@ -518,10 +529,7 @@ std::pair<int, std::string> refused_start(mcp::ServeOptions options) {
 
 TEST_CASE("run_mcp refuses contradictory or invalid start options without asking for a handler", "[command_table][mcp]") {
     // review 2026-10-25: the refusal codes of run_mcp were untested
-    mcp::ServeOptions both;
-    both.read_only = true;
-    both.allow_write = true;
-    CHECK(refused_start(both) == std::pair<int, std::string>{2, "INVALID_ARGUMENT"});
+    // --read-only with --allow-write is no longer refused since 2026.12 (allow_write has no effect, read-only wins)
 
     mcp::ServeOptions loopback_only;
     loopback_only.transport = "http";

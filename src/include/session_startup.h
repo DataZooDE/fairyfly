@@ -30,19 +30,22 @@ inline std::optional<Result> check(const Policy& policy) {
     if (policy.link_request && !policy.gateway_allowed)
         return Result::fail("SAP_AUTOSTART_ADMIN_DISABLED",
             "Automatic SAP startup is not permitted by the gateway.",
-            json::array({"Ask your organisation administrator to allow automatic SAP startup, then retry. "
-                         "If the gateway is older, update it to a version supporting automatic SAP startup.",
-                         "Alternatively, start SAP and log in manually, then retry the original task."}));
+            json::array({"Ask the person at the desktop to start SAP and log on, then retry the original task.",
+                         "To let fairyfly start SAP itself, an administrator of the organisation allows automatic SAP "
+                         "startup in the fairyfly web app (an older gateway must be updated first)."}));
     if (!policy.local_enabled)
         return Result::fail("SAP_AUTOSTART_DISABLED",
-            "Automatic SAP startup is disabled on this computer.",
-            json::array({"Enable 'Allow automatic SAP startup' in the Fairyfly tray. "
-                         "Without tray support, start Fairyfly with --allow-sap-startup.",
-                         "Alternatively, start SAP and log in manually, then retry the original task."}));
+            "Automatic SAP startup was switched off on this computer.",
+            json::array({"Ask the person at the desktop to start SAP and log on, then retry the original task.",
+                         "Or they tick 'Allow automatic SAP startup' in the fairyfly tray again "
+                         "(headless: run fairyfly without --no-sap-startup)."}));
     if (policy.default_connection.find_first_not_of(" \t\r\n") == std::string::npos)
         return Result::fail("SAP_AUTOSTART_DEFAULT_MISSING",
             "No local default SAP connection is configured.",
-            json::array({"Run 'fairyfly session default NAME' locally with your SAP Logon connection name, then retry."}));
+            json::array({"Ask the person at the desktop to choose the SAP system in the fairyfly window that asks for it "
+                         "(fairyfly tray), or to run 'fairyfly session default NAME' with their SAP Logon entry name; "
+                         "then retry the original task.",
+                         "Or they start SAP and log on themselves."}));
     return std::nullopt;
 }
 

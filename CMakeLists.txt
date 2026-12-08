@@ -151,6 +151,11 @@ set(FAIRYFLY_LIB_SOURCES
     src/hang_detector.cpp
     src/hang_watch.cpp
     src/startup_settings.cpp
+    src/startup_assistant.cpp
+    src/startup_prompt_win32.cpp
+    src/sap_logon_entries.cpp
+    src/sap_scripting_setup.cpp
+    src/sap_scripting_setup_win32.cpp
     src/session_preparation.cpp
     src/startup_coordination.cpp
     src/field_fill_info.cpp
@@ -269,6 +274,8 @@ set(FAIRYFLY_LIB_SOURCES
     src/link/proxy_cli.cpp
     src/tray/proxy_window.cpp
     src/tray/proxy_window_win32.cpp
+    src/tray/pair_window.cpp
+    src/tray/pair_window_win32.cpp
     src/update/update_model.cpp
     src/update/updater.cpp
     src/mcp/http_tray_runner.cpp
