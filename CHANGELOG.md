@@ -4,11 +4,19 @@
 
 Easy start (owner decision 2026-12-08): starting with fairyfly needs no extra switches. New defaults:
 
-- **Changes in SAP run without asking.** "Allow changes in SAP" in the link tray is on when it was never set (an
-  explicit off stays off). Local MCP servers (`fairyfly mcp`, `mcp --http`, the MCP tray) start in write mode.
-  Trade-off: an AI assistant can now change any data the SAP user may change, without a question at the desktop,
-  until the person or the organisation switches asking on. Turn it back off:
-  - cloud link: untick "Allow changes in SAP" in the link tray (every change asks again), or an administrator sets
+- **Changes without asking are the organisation's choice for the cloud link.** At sign-up the organisation chooses
+  "changes without asking" (the gateway's approval "auto", signed into each call as `grants.approval` and pushed as
+  `LinkPolicy.changes_without_asking`; libffl re-vendored from the gateway's `easy-start` branch, commit fae1254, and
+  to be re-synced from the gateway's main once that is merged). Then "Allow changes in SAP" in the link tray counts as
+  on as long as the person at the PC has not chosen: the tray shows "Allow changes in SAP (on: set by your
+  organisation)". The person's own choice (`link_allow_changes` "1" or "0", written when they switch it) always wins,
+  so they can switch asking on; the administrator's "Always ask at the desktop" wins over everything; `--read-only` /
+  `FAIRYFLY_READ_ONLY=1` refuse every change. An organisation that did not choose it, and every older gateway, keep
+  asking at the desktop as before.
+- **Local MCP servers start in write mode.** `fairyfly mcp`, `mcp --http` and the MCP tray no longer start read-only.
+  Trade-off: an AI assistant connected to a local server can change any data the SAP user may change, without a
+  question at the desktop. Turn it back off:
+  - cloud link: untick "Allow changes in SAP" in the link tray (every change asks), or an administrator sets
     "Always ask at the desktop" in the fairyfly web app (always wins);
   - local MCP: `--read-only`, `mode.read_only: true` in mcp.yaml, the MCP tray's "Read-only mode" (now remembered
     across tray restarts, tray setting `mcp_read_only`), or `FAIRYFLY_READ_ONLY=1` (hard cap, also for the link).

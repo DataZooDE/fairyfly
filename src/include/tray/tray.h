@@ -310,6 +310,9 @@ public:
     virtual bool allowed() = 0;   ///< the switch is on
     virtual bool locked() = 0;    ///< --read-only / FAIRYFLY_READ_ONLY: no change can run here, the switch is off
     virtual bool enforced() { return false; }   ///< the organisation requires approval: the switch is off
+    /// The state is the organisation's choice ("changes without asking" at sign-up), not the person's own: nothing was
+    /// chosen at this desktop yet.
+    virtual bool from_organisation() { return false; }
     virtual bool set_allowed(bool allowed) = 0;   ///< false: it could not be switched (or saved)
 };
 
@@ -455,6 +458,7 @@ struct LinkWritesView {
     bool allowed = false;
     bool locked = false;      ///< --read-only / FAIRYFLY_READ_ONLY
     bool enforced = false;    ///< the organisation requires approval
+    bool organisation = false;  ///< the state is the organisation's choice (nothing chosen at this desktop)
 };
 
 /// "Start with Windows" as the menu shows it.

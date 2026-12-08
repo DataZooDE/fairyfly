@@ -13,7 +13,9 @@
 namespace ffy::policy {
 
 bool is_dangerous(const std::string& tool) {
-    static const char* d[] = {"gui_batch", "gui_credentials_list", "gui_session_launch", "gui_session_login", "gui_session_disconnect", "gui_session_lease"};
+    // gui_session_restart (#338): ends SAP GUI on the desktop, unsaved input in every session there is lost
+    static const char* d[] = {"gui_batch", "gui_credentials_list", "gui_session_launch", "gui_session_login", "gui_session_disconnect", "gui_session_lease",
+                              "gui_session_restart"};
     const std::string t = lower(tool);  // whatever its spelling: tool_allowed matches names case-insensitively
     for (auto x : d)
         if (t == x) return true;
@@ -138,6 +140,8 @@ Engine Engine::load(const std::string& text) {
         e.builtin_ = true;
         e.def_.tools.push_back("element.fill");
         e.def_.tools.push_back("gui_batch");
+        // a hung SAP GUI restarted on request (#338): a change (asks at the desktop) under the startup grant
+        e.def_.tools.push_back("gui_session_restart");
         e.def_.allow_write = true;
         e.def_.allow_sap_startup = true;  // capped by tenant and local opt-in
     }
@@ -466,6 +470,13 @@ CallCheck check_step(const Grants& g, const std::string& tool, const nlohmann::j
                 r.message = "gui_element_click is not allowed while your transactions are restricted: menu bar items can start "
                             "other transactions or save; use gui_transaction_start";
             }
+    } else if (tool == "gui_session_restart") {
+        // #338: a change (unsaved input is lost), and the desktop logs on again afterwards: the startup grant too
+        r.writes = true;
+        if (!g.allow_sap_startup) {
+            r.code = "POLICY_DENIED";
+            r.message = "restarting SAP GUI needs the SAP startup grant (allow_sap_startup) for your account";
+        }
     } else if (tool == "gui_element_fill") {
         r.writes = true;
         if (!g.tcodes.empty()) {

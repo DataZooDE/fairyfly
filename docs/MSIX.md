@@ -170,8 +170,8 @@ for a clean test uninstall it first.
    - An MCP client (stdio, `"command": "fairyfly"`) starts `fairyfly mcp`.
    - `fairyfly doctor` (new terminal) reports `approval_notifications` pass, `Approval notifications as
      DataZoo.fairyfly_73q587949tsjt!Tray`.
-   - The approval toast, with the link paired and "Allow changes in SAP" switched **off** in the link tray (it is on by
-     default since 2026.12: untick it first): from the connected
+   - The approval toast, with the link paired and "Allow changes in SAP" switched **off** in the link tray (it can be on
+     by the organisation's choice: untick it first): from the connected
      assistant, call a write tool (for example `gui_key_send` Enter in an open SAP session). A toast "<assistant> wants
      to change SAP" appears with Approve / Deny / Details. Click **Approve**: the change runs and the assistant gets the
      result. Again with **Deny**: nothing changes and the assistant gets the denial. Again, let the banner go to the

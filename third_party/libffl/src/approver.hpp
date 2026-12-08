@@ -29,6 +29,11 @@ struct ApprovalPrompt {
     // own for exactly this change: "standing" (the tray's "Allow changes in SAP") and "remembered" ("Don't ask
     // again") run nothing, the agent refuses with APPROVAL_REQUIRED. The tray greys out its toggle and the checkbox.
     bool enforced = false;
+    // The organisation chose "changes without asking at the PC" (its approval "auto", owner decision 2026-12-08,
+    // signed into this call as grants.approval "auto"): the desktop's "Allow changes in SAP" counts as on until the
+    // person at this desktop switches it off (an explicit local choice always wins). Ignored while enforced. A desktop
+    // that does not know it keeps asking, as for "device".
+    bool changes_without_asking = false;
 };
 
 // The answer and why. The link agent reports `reason` to the gateway (res.approval, the audit record's "approval") and
@@ -77,6 +82,10 @@ public:
     // connect and whenever it changes. A tray greys out "Allow changes in SAP" while it is true. Called from the link's
     // connection thread; must not block.
     virtual void approval_enforced(bool enforced) { (void)enforced; }
+    // The organisation's "changes without asking" (proto::LinkPolicy::changes_without_asking), on every connect and
+    // whenever it changes: a tray shows "Allow changes in SAP" as on while the person has not chosen locally. Called from
+    // the link's connection thread; must not block.
+    virtual void changes_without_asking(bool on) { (void)on; }
 };
 
 // tests, or an explicitly unattended machine (--approve yes): a yes is reported as "unattended" (refused while enforced)

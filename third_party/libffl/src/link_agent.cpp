@@ -112,7 +112,7 @@ bool Agent::refresh_local() {
 // a yes covers that assistant acting for that account, like fairyfly's "don't ask again" (#32)
 static std::string remember_key(const assertion::Claims& c) { return c.client + "\n" + c.sub; }
 
-ApprovalResult Agent::approved(const assertion::Claims& c, const std::string& tool, const nlohmann::json& args, bool enforced) {
+ApprovalResult Agent::approved(const assertion::Claims& c, const std::string& tool, const nlohmann::json& args, bool enforced, bool without_asking) {
     if (!enforced) {  // enforced: every change asks, an earlier yes covers nothing
         std::lock_guard<std::mutex> l(mu_);
         auto i = approved_until_.find(remember_key(c));
@@ -128,6 +128,7 @@ ApprovalResult Agent::approved(const assertion::Claims& c, const std::string& to
     p.window_s = cfg_.approve_window_s;
     p.answer_s = cfg_.approval_answer_s;
     p.enforced = enforced;
+    p.changes_without_asking = without_asking && !enforced;
     p.text = "An AI assistant (" + p.client + ") acting for " + c.sub + " wants to change data in your SAP session:\n\n" + p.summary + "\n\n" +
              (cfg_.approve_window_s >= 60 && !enforced ? "Allow SAP changes for the next " + std::to_string(cfg_.approve_window_s / 60) + " minutes?" : std::string("Allow this change?")) +
              "\n\n(No answer within " + std::to_string(p.answer_s) + " s: the change is not made.)";
@@ -273,7 +274,7 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
         // answers "standing" at once while its "Allow changes in SAP" is on and approval is not enforced.
         if (!approval::summarize(tool, args))
             return deny("BATCH_TOO_LONG_TO_APPROVE", "this call is too long to show at the desktop for approval; split it into several smaller calls");
-        r = approved(c, tool, args, enforced);
+        r = approved(c, tool, args, enforced, g.approval == "auto");
         verdict = r.reason;
         // enforced: only the person's answer to this question runs it, never the desktop's own setting or an earlier yes
         if (r.approved && enforced && r.reason != approval_reason::kApproved) r.approved = false;
@@ -427,6 +428,10 @@ void Agent::set_link_policy(const proto::LinkPolicy& p) {
     std::lock_guard<std::mutex> l(policy_mu_);
     enforced_ = p.approval_enforced;
     startup_allowed_ = p.allow_sap_startup;
+    if (cfg_.approver && told_without_ != int(p.changes_without_asking)) {
+        told_without_ = int(p.changes_without_asking);
+        try { cfg_.approver->changes_without_asking(p.changes_without_asking); } catch (const std::exception& e) { spdlog::warn("approver: {}", e.what()); }
+    }
     if (told_ == int(p.approval_enforced)) return;
     told_ = int(p.approval_enforced);
     if (p.approval_enforced) spdlog::warn("approval is required by your administrator: every change asks at this desktop");

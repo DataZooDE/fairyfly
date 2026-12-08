@@ -26,7 +26,7 @@ operate fairyfly: SAP Basis and security teams, IT operations and the team build
 | SAP GUI Scripting settings | Whether scripting is possible at all, and for which users | `sapgui/user_scripting`, `sapgui/user_scripting_per_user` + `S_SCR` ([SETUP.md](SETUP.md#2-enable-sap-gui-scripting)) |
 | fairyfly read-only guard | Refuses Save, Delete, Post, Release and similar actions, typing, and keys outside an allowlist | off by default since 2026.12; `--read-only` / `FAIRYFLY_READ_ONLY=1` for the CLI and `mcp`, `mode.read_only`, the MCP tray's "Read-only mode" ([CLI.md](CLI.md#read-only-guard)) |
 | MCP server mode | Write mode (default) or read-only guard mode; which tool families exist | `mcp --read-only`, `mcp --tools` ([MCP.md](MCP.md#safety-model)) |
-| Cloud link approval | Whether a change from the cloud runs at once or asks at the desktop | link tray "Allow changes in SAP" (on by default since 2026.12), the organisation's "always ask" in the fairyfly web app ([LINK.md](LINK.md)) |
+| Cloud link approval | Whether a change from the cloud runs at once or asks at the desktop | link tray "Allow changes in SAP" (the person's choice; until they choose, the organisation's "changes without asking" at sign-up), the organisation's "always ask" in the fairyfly web app ([LINK.md](LINK.md)) |
 | Hard cap | Write mode can never be enabled | `FAIRYFLY_READ_ONLY=1` in the server's environment |
 | Access tokens (remote) | Who may connect, from where, until when, with which tools, SAP systems, connections, transactions and call rate | `fairyfly mcp token create` ([MCP.md](MCP.md#tokens-and-scopes)) |
 | Network | TLS, client address allowlist, firewall | `fairyfly mcp setup` ([MCP_SETUP.md](MCP_SETUP.md)) |
@@ -35,8 +35,9 @@ operate fairyfly: SAP Basis and security teams, IT operations and the team build
 ### Read-only guard mode and write mode
 
 Since 2026.12 write mode is the default, so that starting with fairyfly needs no extra step. This is a trade-off:
-an agent connected to a local MCP server, or through the cloud link with "Allow changes in SAP" on (the default), can
-change any data the SAP user may change, without a question at the desktop. Switch the read-only guard on
+an agent connected to a local MCP server can change any data the SAP user may change, without a question at the
+desktop. Over the cloud link the same holds when "Allow changes in SAP" is on: the person's own choice, or, while they
+have not chosen, the organisation's "changes without asking" at sign-up (otherwise every change asks). Switch the read-only guard on
 (`--read-only`, `mode.read_only: true`, the MCP tray's "Read-only mode", `FAIRYFLY_READ_ONLY=1`) or untick "Allow
 changes in SAP" in the link tray where that is not acceptable; an organisation administrator can require an
 approval at the desktop for every cloud change, and that always wins over the desktop's switch.

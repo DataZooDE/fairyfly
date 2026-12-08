@@ -90,9 +90,12 @@ or an HTTP endpoint.
   - while the audit trail is on: *Audit trail on — your admin records steps and screenshots on this desktop* (see
     "Audit trail" below; a balloon also tells when it turns on or off);
   - **Pause** / **Resume**;
-  - **Allow changes in SAP** (a check mark): the standing approval at this desktop. On (the default since 2026.12:
-    nothing saved counts as on), the cloud's changes run without asking; off (unticked by the person, saved as "0"
-    and kept), every change asks at this desktop (see "Approval" below). Turning it on again asks first. It is saved for the Windows user (`HKCU\Software\DataZoo\fairyfly\tray`, value `link_allow_changes`), so it
+  - **Allow changes in SAP** (a check mark): the standing approval at this desktop. On, the cloud's changes run
+    without asking; off, every change asks at this desktop (see "Approval" below). Until the person switches it, the
+    organisation's choice at sign-up decides: with "changes without asking" it shows **Allow changes in SAP (on: set
+    by your organisation)**, otherwise "(off: set by your organisation)" and every change asks (also with a gateway
+    older than 2026.12). Switching it saves the person's own choice ("1" or "0"), which always wins from then on.
+    Turning it on asks first. It is saved for the Windows user (`HKCU\Software\DataZoo\fairyfly\tray`, value `link_allow_changes`), so it
     stays as it is after a restart and an update; uninstalling removes it. It is greyed out when your organisation
     requires approval ("Approval is required by your administrator") and with `--read-only` / `FAIRYFLY_READ_ONLY=1`.
     Changes always need the organisation's grant;
@@ -243,10 +246,11 @@ desktop relies on. `link pair` and `link run` print the state they use first (`s
   its `CALL_TIMEOUT`.
 - A change needs the approval of the person at this desktop (`--approve desktop`, the default; there is no phone
   approval since 2026-10-24, the desktop where SAP GUI runs is the second factor). Approval model v2 (2026-10-25):
-  - **Allow changes in SAP** on in the link tray (the default since 2026.12): changes run without asking (the standing
-    approval; also while the screen is locked). The decision is `standing`. Untick it to approve every change; the
-    organisation's "Always ask at the desktop" and `--read-only` / `FAIRYFLY_READ_ONLY` always win over it;
-  - off (unticked by the person):
+  - **Allow changes in SAP** on in the link tray (the person's own choice, or, while they have not chosen, the
+    organisation's "changes without asking" at sign-up, signed into each call): changes run without asking (the
+    standing approval; also while the screen is locked). The decision is `standing`. Untick it to approve every change;
+    the organisation's "Always ask at the desktop" and `--read-only` / `FAIRYFLY_READ_ONLY` always win over it;
+  - off (unticked by the person, or the organisation did not choose "changes without asking"):
   - a notification "<assistant> wants to change SAP: VA02 - fill 3 fields (Order Type, Sales Organization,
     Distribution Channel), then press Save (Ctrl+S)" with **Approve**, **Deny** and **Details**; filled fields are
     named by their screen label (read from the active window), else by the field name without its type prefix

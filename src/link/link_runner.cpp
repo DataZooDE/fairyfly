@@ -83,6 +83,7 @@ public:
     bool allowed() override { return standing_->saved(); }
     bool locked() override { return read_only_ || config::read_only_cap(); }
     bool enforced() override { return standing_->enforced(); }
+    bool from_organisation() override { return !standing_->own_choice().has_value(); }
     bool set_allowed(bool allowed) override {
         if (allowed && locked()) return false;
         if (!standing_->set(allowed)) return false;

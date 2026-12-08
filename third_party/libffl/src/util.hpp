@@ -44,4 +44,8 @@ struct Url {
 };
 Url parse_url(const std::string& url);  // throws Error
 
+// writes `data` to `path` so a reader sees the old file or the whole new one, never a partial one (temporary file in
+// the same directory, then rename); throws Error
+void write_file_atomic(const std::string& path, std::string_view data);
+
 }  // namespace ffy

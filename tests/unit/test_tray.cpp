@@ -1530,7 +1530,10 @@ TEST_CASE("tray settings: \"Allow changes in SAP\" is stored under its name in t
     // review 2026-10-27 (Codex): the link and the approval test each spelled the value and wired Standing themselves
     auto settings = std::make_shared<FakeSettings>();
     const auto standing = fairyfly::link::saved_standing(settings);
-    CHECK(standing->on());   // nothing saved: on since 2026.12
+    CHECK_FALSE(standing->on());   // nothing saved and no organisation choice: asks
+    standing->set_organisation_default(true);   // the organisation chose "changes without asking"
+    CHECK(standing->on());
+    CHECK(settings->values.empty());           // ... which is never written as the person's choice
     CHECK(standing->set(false));
     CHECK(settings->values.at(kLinkAllowChangesSetting) == "0");
     CHECK_FALSE(fairyfly::link::saved_standing(settings)->on());   // the explicit off is read back by the next start
@@ -2160,3 +2163,30 @@ TEST_CASE("tray controller: the read-only switch is remembered for the next star
           std::end(kTraySettingNames));
 }
 
+TEST_CASE("link tray menu: \"Allow changes in SAP\" says when the organisation set it", "[tray][link][defaults]") {
+    LinkView link;
+    link.paired = true;
+    link.state = "connected";
+    LinkWritesView writes;
+    writes.available = true;
+    writes.organisation = true;
+    writes.allowed = true;
+    auto menu = build_link_menu(link, writes);
+    const auto* allow = find_item(menu, TrayAction::LinkToggleWrites);
+    REQUIRE(allow);
+    CHECK(allow->label == "Allow changes in SAP (on: set by your organisation)");
+    CHECK(allow->checked);
+    CHECK(allow->enabled);   // the person can switch asking on
+    writes.allowed = false;
+    menu = build_link_menu(link, writes);
+    CHECK(find_item(menu, TrayAction::LinkToggleWrites)->label == "Allow changes in SAP (off: set by your organisation)");
+    writes.organisation = false;   // the person's own choice
+    menu = build_link_menu(link, writes);
+    CHECK(find_item(menu, TrayAction::LinkToggleWrites)->label == "Allow changes in SAP");
+    writes.enforced = true;        // "always ask" wins over the organisation's default
+    writes.organisation = true;
+    writes.allowed = true;
+    menu = build_link_menu(link, writes);
+    CHECK(find_item(menu, TrayAction::LinkToggleWrites)->label == "Allow changes in SAP (off: Approval is required by your administrator)");
+    CHECK_FALSE(find_item(menu, TrayAction::LinkToggleWrites)->checked);
+}

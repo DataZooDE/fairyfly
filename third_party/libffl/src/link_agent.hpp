@@ -145,7 +145,7 @@ public:
 private:
     struct LocalTool { bool destructive = false; };
     bool session(const std::atomic<bool>& stop);
-    ApprovalResult approved(const assertion::Claims& c, const std::string& tool, const nlohmann::json& args, bool enforced);
+    ApprovalResult approved(const assertion::Claims& c, const std::string& tool, const nlohmann::json& args, bool enforced, bool without_asking);
     nlohmann::json call_local(const std::string& method, const nlohmann::json& params, int timeout_ms, const CallInfo& info = {});
 
     State st_;
@@ -167,6 +167,7 @@ private:
     static constexpr int kExpiredAsSkew = 3;
     proto::TrailPolicy trail_;  // guarded by mu_
     std::atomic<bool> enforced_{false};  // LinkPolicy::approval_enforced, as last pushed
+    int told_without_ = -1;               // LinkPolicy::changes_without_asking, as last told to the Approver
     std::atomic<bool> startup_allowed_{false};
     std::mutex policy_mu_;               // orders set_link_policy calls and what the Approver is told
     int told_ = -1;                      // what the Approver was last told (-1: nothing yet); guarded by policy_mu_

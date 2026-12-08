@@ -282,13 +282,15 @@ std::string readable_step(const std::string& step, const FieldLabels& labels, bo
 
 Standing::Standing(Load load, Save save) : load_(std::move(load)), save_(std::move(save)) {}
 
-bool Standing::read() const {
+std::optional<bool> Standing::read() const {
     if (!load_) return saved_;
-    // read every time: a console link and the tray are separate processes on the same switch. On by default since
-    // 2026.12 (owner decision 2026-12-08): no saved value means on; only an explicit "0" (the person switched it off)
-    // keeps every change asking. A value that cannot be read asks (fails closed).
+    // read every time: a console link and the tray are separate processes on the same switch. "1" and "0" are the
+    // person's own choice; nothing saved: the organisation decides (owner decision 2026-12-08). A value that cannot be
+    // read counts as off (asks: fails closed).
     try {
-        return load_().value_or("1") != "0";
+        const auto value = load_();
+        if (!value) return std::nullopt;
+        return *value == "1";
     } catch (const std::exception& e) {
         spdlog::warn("approval: \"Allow changes in SAP\" could not be read: {}", e.what());
         return false;
@@ -297,12 +299,32 @@ bool Standing::read() const {
 
 bool Standing::on() const {
     std::lock_guard<std::mutex> l(mu_);
-    return !enforced_ && read();
+    return !enforced_ && read().value_or(organisation_);
+}
+
+bool Standing::on_for(bool changes_without_asking) const {
+    std::lock_guard<std::mutex> l(mu_);
+    return !enforced_ && read().value_or(changes_without_asking);
 }
 
 bool Standing::saved() const {
     std::lock_guard<std::mutex> l(mu_);
+    return read().value_or(organisation_);
+}
+
+std::optional<bool> Standing::own_choice() const {
+    std::lock_guard<std::mutex> l(mu_);
     return read();
+}
+
+bool Standing::organisation_default() const {
+    std::lock_guard<std::mutex> l(mu_);
+    return organisation_;
+}
+
+void Standing::set_organisation_default(bool changes_without_asking) {
+    std::lock_guard<std::mutex> l(mu_);
+    organisation_ = changes_without_asking;
 }
 
 bool Standing::enforced() const {
@@ -440,7 +462,8 @@ Decision Broker::decide(const ffy::link::ApprovalPrompt& prompt) {
         spdlog::info("approval: not asked, fairyfly here runs read-only and refuses the change ({} {})", prompt.client, what);
         return {true, "not_asked"};
     }
-    if (!prompt.enforced && desk_.standing && desk_.standing->on()) {
+    // "Allow changes in SAP": the person's own choice, else the organisation's choice signed into this call
+    if (!prompt.enforced && desk_.standing && desk_.standing->on_for(prompt.changes_without_asking)) {
         spdlog::info("approval: standing (\"Allow changes in SAP\" is on) for {} by {}: {}", client_name(prompt.client), prompt.user, what);
         return {true, "standing"};
     }
@@ -566,6 +589,10 @@ void Broker::approval_enforced(bool enforced) {
     if (desk_.standing) desk_.standing->set_enforced(enforced);
 }
 
+void Broker::changes_without_asking(bool on) {
+    if (desk_.standing) desk_.standing->set_organisation_default(on);
+}
+
 void Broker::answer_text(const std::string& text) {
     if (auto p = parse_answer(text)) answer(p->id, p->nonce, p->answer);
 }
@@ -610,6 +637,7 @@ struct BrokerApprover : ffy::link::Approver {
         return {d.approved, d.reason == "expired_in_queue" ? ffy::link::approval_reason::kExpired : d.reason};
     }
     void approval_enforced(bool enforced) override { broker->approval_enforced(enforced); }
+    void changes_without_asking(bool on) override { broker->changes_without_asking(on); }
     std::shared_ptr<Broker> broker;
 };
 }  // namespace

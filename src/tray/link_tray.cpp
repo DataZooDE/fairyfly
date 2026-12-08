@@ -42,6 +42,8 @@ TrayMenuModel build_link_menu(const LinkView& link, const LinkWritesView& writes
             // the standing approval: on, changes run without asking; off, every change asks at this desktop
             const std::string label = writes.locked     ? "Allow changes in SAP (off: FAIRYFLY_READ_ONLY / --read-only)"
                                       : writes.enforced ? "Allow changes in SAP (off: Approval is required by your administrator)"
+                                      : writes.organisation ? (writes.allowed ? "Allow changes in SAP (on: set by your organisation)"
+                                                                              : "Allow changes in SAP (off: set by your organisation)")
                                                         : "Allow changes in SAP";
             MenuItem allow = item(label, TrayAction::LinkToggleWrites, !writes.locked && !writes.enforced);
             allow.checkable = true;
@@ -107,6 +109,7 @@ LinkWritesView LinkTrayController::writes_view() {
     v.allowed = services_.writes->allowed();
     v.locked = services_.writes->locked();
     v.enforced = services_.writes->enforced();
+    v.organisation = services_.writes->from_organisation();
     return v;
 }
 
