@@ -146,17 +146,21 @@ Check judge_processes(const ProcessScan& scan) {
 }
 
 Check judge_client_security(const ClientSecurity& s) {
-    if (!s.key_found) return {"client_registry", "pass", "SAP GUI client security registry key using standard defaults"};
+    // SAP's defaults (SAP GUI Scripting Security Guide; include/sap_scripting_setup.h): UserScripting 1, WarnOnAttach and
+    // WarnOnConnection 1 (the pop-ups are on until somebody turns them off). HKLM is not read here.
+    constexpr const char* kTrayOffer = " The fairyfly tray offers to change this for your Windows user (no administrator rights).";
     if (s.user_scripting == 0ul)
         return {"client_registry", "fail", "Client scripting is disabled in SAP GUI Security settings",
                 "HKCU\\Software\\SAP\\SAPGUI Front\\SAP Frontend Server\\Security\\UserScripting is 0",
-                "Open SAP GUI Options -> Accessibility & Scripting -> Scripting -> Check 'Enable scripting'."};
-    const unsigned long attach = s.warn_on_attach.value_or(0), connection = s.warn_on_connection.value_or(0);
+                std::string("Open SAP GUI Options -> Accessibility & Scripting -> Scripting -> Check 'Enable scripting', then "
+                            "restart SAP Logon.") + kTrayOffer};
+    const unsigned long attach = s.warn_on_attach.value_or(1), connection = s.warn_on_connection.value_or(1);
     if (attach != 0 || connection != 0)
         return {"client_registry", "warn", "Client scripting is enabled, but modal security warnings are active",
-                fmt::format("WarnOnAttach={}, WarnOnConnection={}", attach, connection),
-                "Uncheck 'Notify when a script attaches to SAP GUI' and 'Notify when a script opens a connection' in SAP GUI "
-                "Options to avoid blocking modal dialogs."};
+                fmt::format("WarnOnAttach={}, WarnOnConnection={}{}", attach, connection,
+                            s.key_found && s.warn_on_attach && s.warn_on_connection ? "" : " (missing values: SAP's default 1)"),
+                std::string("Uncheck 'Notify when a script attaches to SAP GUI' and 'Notify when a script opens a connection' in "
+                            "SAP GUI Options to avoid blocking modal dialogs, then restart SAP Logon.") + kTrayOffer};
     return {"client_registry", "pass", "Client scripting security configuration is optimal (enabled, modal warnings suppressed)"};
 }
 

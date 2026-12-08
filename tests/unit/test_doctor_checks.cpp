@@ -42,8 +42,9 @@ TEST_CASE("doctor: SAP GUI processes", "[doctor]") {
 }
 
 TEST_CASE("doctor: SAP GUI client security settings", "[doctor]") {
-    ClientSecurity defaults;  // no key: SAP GUI's defaults
-    CHECK(judge_client_security(defaults).status == "pass");
+    ClientSecurity defaults;  // no key: SAP GUI's defaults, scripting on and both script warnings on
+    CHECK(judge_client_security(defaults).status == "warn");
+    CHECK(judge_client_security(defaults).remediation.find("fairyfly tray offers") != std::string::npos);
 
     ClientSecurity disabled;
     disabled.key_found = true;
@@ -56,7 +57,7 @@ TEST_CASE("doctor: SAP GUI client security settings", "[doctor]") {
     warnings.warn_on_attach = 1;
     const Check w = judge_client_security(warnings);
     CHECK(w.status == "warn");
-    CHECK(w.details == "WarnOnAttach=1, WarnOnConnection=0");
+    CHECK(w.details == "WarnOnAttach=1, WarnOnConnection=1 (missing values: SAP's default 1)");
 
     ClientSecurity optimal;
     optimal.key_found = true;
