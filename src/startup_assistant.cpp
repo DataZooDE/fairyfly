@@ -1,6 +1,7 @@
 // Asks the person at the desktop for what an automatic SAP startup is missing (include/startup_assistant.h).
 #include "include/startup_assistant.h"
 
+#include <atomic>
 #include <cctype>
 
 #include <spdlog/spdlog.h>
@@ -61,7 +62,15 @@ Resolution cooling_down(const std::string& what, const std::string& cli, std::ch
 
 const char* kDefaultCli = "fairyfly session default NAME";
 
+std::atomic<int> g_windows_open{0};
+struct WindowOpen {
+    WindowOpen() { ++g_windows_open; }
+    ~WindowOpen() { --g_windows_open; }
+};
+
 }  // namespace
+
+bool window_open() noexcept { return g_windows_open.load() > 0; }
 
 std::optional<std::string> credential_form_problem(const std::string& client, const std::string& user,
                                                    const std::string& language, bool password_empty) {
@@ -118,6 +127,7 @@ Resolution Assistant::choose_default(const std::function<bool()>& cancelled) {
     const auto stop = [&] { return cancelled && cancelled(); };
     Answer answer = Answer::Unavailable;
     try {
+        const WindowOpen open;
         answer = prompter_->choose_connection(entries, options_.answer_within, stop, chosen);
     } catch (const std::exception& e) {
         spdlog::warn("startup: the window that asks for the SAP system failed: {}", e.what());
@@ -171,6 +181,7 @@ Resolution Assistant::ask_credentials(const std::string& connection, const std::
     const auto stop = [&] { return cancelled && cancelled(); };
     Answer outcome = Answer::Unavailable;
     try {
+        const WindowOpen open;
         outcome = prompter_->ask_credentials(name, known, options_.answer_within, stop, answer);
     } catch (const std::exception& e) {
         spdlog::warn("startup: the SAP logon window failed: {}", e.what());   // never the typed values

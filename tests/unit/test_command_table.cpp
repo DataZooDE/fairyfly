@@ -529,10 +529,7 @@ std::pair<int, std::string> refused_start(mcp::ServeOptions options) {
 
 TEST_CASE("run_mcp refuses contradictory or invalid start options without asking for a handler", "[command_table][mcp]") {
     // review 2026-10-25: the refusal codes of run_mcp were untested
-    mcp::ServeOptions both;
-    both.read_only = true;
-    both.allow_write = true;
-    CHECK(refused_start(both) == std::pair<int, std::string>{2, "INVALID_ARGUMENT"});
+    // --read-only with --allow-write is no longer refused since 2026.12 (allow_write has no effect, read-only wins)
 
     mcp::ServeOptions loopback_only;
     loopback_only.transport = "http";

@@ -317,11 +317,9 @@ std::vector<ToolDef> CommandDispatcher::list_tools_for(const Principal& principa
 
 std::optional<json> CommandDispatcher::on_call_deadline(const std::string& tool, long long elapsed_ms) {
     (void)tool;   // the watch knows the armed call
-    // A fairyfly window waits for the person at the desktop (a startup window, the SAP GUI Scripting offer, an
-    // approval): the call is not stuck in SAP, so never answer SAP_SERVER_NOT_RESPONDING / "do not repeat" then.
-    bool waiting = false;
-    try { waiting = hang_recovery_.approval_pending && hang_recovery_.approval_pending(); } catch (...) {}
-    if (waiting)
+    // A startup window of this process waits for the person at the desktop: the call is not stuck in SAP, so never
+    // answer SAP_SERVER_NOT_RESPONDING / "do not repeat" then. (A pending approval keeps its own handling in the watch.)
+    if (startup_assistant_ && startup::window_open())
         return json{{"code", "CALL_TIMEOUT"},
                     {"message", "fairyfly is waiting for the person at the desktop to answer a fairyfly window; the call "
                                 "did not finish in time."},

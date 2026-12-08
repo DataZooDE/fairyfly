@@ -1485,7 +1485,7 @@ TEST_CASE("SAP startup follows SAP permissions without replacing the bold status
         CHECK(startup == writes + 1);
         CHECK(startup->checkable == writes->checkable);
         CHECK(startup->enabled);
-        CHECK_FALSE(startup->checked);
+        CHECK(startup->checked);   // on by default since 2026.12 (nothing saved)
         CHECK(startup->children.empty());
     };
     verify(build_menu(make_status(true, true), {}), TrayAction::ToggleReadOnly);

@@ -85,6 +85,10 @@ struct Resolution {
 
 /// The form checks of the credentials window and of the store step, without the password's value: the first problem in
 /// words, nullopt when it can be stored.
+/// True while a startup window of this process waits for the person (any Assistant). The dispatcher then answers a
+/// transport deadline with "answer the fairyfly window" instead of judging SAP GUI.
+bool window_open() noexcept;
+
 std::optional<std::string> credential_form_problem(const std::string& client, const std::string& user,
                                                    const std::string& language, bool password_empty);
 
