@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Tray menus: the greyed-out version line now sits below "Check for updates (console)".
+
 ## 2026.12.08
 
 Easy start (owner decision 2026-12-08): starting with fairyfly needs no extra switches. New defaults:

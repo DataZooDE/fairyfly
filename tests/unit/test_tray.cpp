@@ -197,7 +197,7 @@ TEST_CASE("tray menu: running read-only server with warnings", "[tray][menu]") {
     CHECK(top_labels(m) == std::vector<std::string>{
         "Running: http://127.0.0.1:8383/mcp (read-only)", "Warnings (2)", "---",
         "Start", "Stop", "Restart", "Read-only mode", "---",
-        "Open log", "Open audit trail folder", "Open config file", "Tokens", "Cloud link", kVersionItem, "Check for updates (console)", "---", "Quit"});
+        "Open log", "Open audit trail folder", "Open config file", "Tokens", "Cloud link", "Check for updates (console)", kVersionItem, "---", "Quit"});
     CHECK(m.icon == IconState::Warning);
     CHECK_FALSE(m.items[0].enabled);
     REQUIRE(m.items[1].children.size() == 2);
@@ -748,7 +748,7 @@ TEST_CASE("link tray menu: no MCP server items, state per link", "[tray][link_tr
     CHECK(m.icon == IconState::Running);
     CHECK(top_labels(m) == std::vector<std::string>{"Acme Purchasing (pat@acme.example): connected", "---", "Pause",
                                                     "Health check (console)", "Pair again (console)", "---", "Open log",
-                                                    "Open audit trail folder", kVersionItem, "Check for updates (console)", "---", "Quit"});
+                                                    "Open audit trail folder", "Check for updates (console)", kVersionItem, "---", "Quit"});
     CHECK(m.tooltip == "fairyfly link: connected - Acme Purchasing (pat@acme.example)");
     CHECK(find_item(m, TrayAction::Start) == nullptr);
     CHECK(find_item(m, TrayAction::ToggleReadOnly) == nullptr);
@@ -847,7 +847,7 @@ TEST_CASE("link tray menu: Start local MCP server, checked and disabled while it
     CHECK(top_labels(m) == std::vector<std::string>{"Acme Purchasing (pat@acme.example): connected", "---", "Pause",
                                                     "Health check (console)", "Pair again (console)", "---",
                                                     "Start local MCP server", "---", "Open log", "Open audit trail folder",
-                                                    kVersionItem, "Check for updates (console)", "---", "Quit"});
+                                                    "Check for updates (console)", kVersionItem, "---", "Quit"});
     mcp.running = true;
     const auto running_menu = build_link_menu(paired("connected"), {}, mcp);   // find_item points into it
     start = find_item(running_menu, TrayAction::StartMcpServer);
@@ -1721,13 +1721,13 @@ TEST_CASE("a second start opens the running tray's menu instead of a message box
     }
 }
 
-TEST_CASE("tray menus: both trays show the running version, greyed out, above Check for updates", "[tray][menu]") {
+TEST_CASE("tray menus: both trays show the running version, greyed out, below Check for updates", "[tray][menu]") {
     for (const auto& m : {build_menu(make_status(true, false, {}), {}), build_link_menu(paired("connected"))}) {
         const auto labels = top_labels(m);
         auto at = std::find(labels.begin(), labels.end(), kVersionItem);
         REQUIRE(at != labels.end());
-        REQUIRE(at + 1 != labels.end());
-        CHECK(*(at + 1) == "Check for updates (console)");
+        REQUIRE(at != labels.begin());
+        CHECK(*(at - 1) == "Check for updates (console)");
         CHECK_FALSE(m.items[size_t(at - labels.begin())].enabled);
     }
 }
