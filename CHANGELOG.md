@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Tray menus: the greyed-out version line now sits below "Check for updates (console)".
+- libffl from the gateway's main (7c8ef53): the `LOCAL_WRITE_MODE` refusal now says "restart fairyfly with
+  `--read-only` (or `FAIRYFLY_READ_ONLY=1`)" instead of "without --allow-write" (gateway #406). Only the standalone
+  `ffy-link` next to a local MCP server answers it; the desktop's own link applies read-only per call.
 
 ## 2026.12.08
 

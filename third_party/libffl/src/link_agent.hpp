@@ -94,7 +94,7 @@ struct AgentConfig {
     std::string local_token;
     std::shared_ptr<LocalTools> local;  // set: used instead of local_url/local_token
     bool publish_catalog = false;
-    bool allow_local_write_mode = false;  // serve read-only grants even if local fairyfly runs with --allow-write
+    bool allow_local_write_mode = false;  // serve read-only grants even if local fairyfly runs in write mode
     std::shared_ptr<Approver> approver = fixed_approver(false);
     std::string version = "0.2.0";
     int approve_window_s = 300;
