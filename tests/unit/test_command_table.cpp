@@ -83,6 +83,17 @@ TEST_CASE("CLI accepts startup opt in and local default configuration", "[comman
     CHECK(dry_parse({"session", "default"}).ok);
 }
 
+TEST_CASE("CLI: automatic SAP startup is on by default, --no-sap-startup switches it off", "[command_table][startup][defaults]") {
+    CHECK(dry_parse({"screen", "read"}).global.allow_sap_startup);
+    CHECK(dry_parse({"--allow-sap-startup", "screen", "read"}).global.allow_sap_startup);   // kept for old command lines
+    const auto off = dry_parse({"--no-sap-startup", "screen", "read"});
+    CHECK(off.ok);
+    CHECK_FALSE(off.global.allow_sap_startup);
+    CHECK_FALSE(dry_parse({"screen", "read", "--no-sap-startup"}).global.allow_sap_startup);   // also after the verb
+    CHECK_FALSE(dry_parse({"mcp", "--no-sap-startup"}).global.allow_sap_startup);
+    CHECK_FALSE(dry_parse({"link", "run", "--no-sap-startup"}).global.allow_sap_startup);
+}
+
 TEST_CASE("command table: tool names, families and uniqueness", "[command_table]") {
     std::set<std::string> paths, tools;
     std::set<std::string> known_families;

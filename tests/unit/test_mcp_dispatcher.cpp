@@ -583,7 +583,10 @@ TEST_CASE("Dispatcher: hidden write tools are known but refused with guidance", 
     auto r = d.call_tool("gui_element_fill", json{{"element", "x"}, {"value", "y"}}, ctx_with_id());
     CHECK(r.is_error);
     CHECK(text_of(r).find("TOOL_UNAVAILABLE_READ_ONLY") != std::string::npos);
-    CHECK(text_of(r).find("mcp --allow-write") != std::string::npos);
+    // write mode is the default since 2026.12: a read-only server was switched there at the desktop, the refusal says how
+    // to switch it back, never the old `mcp --allow-write`
+    CHECK(text_of(r).find("Read-only mode") != std::string::npos);
+    CHECK(text_of(r).find("--allow-write") == std::string::npos);
     CHECK(f.calls.empty());
 }
 

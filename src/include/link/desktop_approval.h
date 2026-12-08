@@ -5,7 +5,8 @@
 // no notification can be shown, a deny when nobody answers in time, when the screen is locked or there is no
 // interactive session. Several questions are asked one after another, never together. Approval model v2
 // (2026-10-25): the link tray's "Allow changes in SAP" (Standing) is the standing approval - on, changes run without
-// asking; off (the default), every change asks and a yes approves that change only (the link runs libffl's agent with
+// asking (the default since 2026.12: an absent setting is on); off (the person switched it off), every change asks and
+// a yes approves that change only (the link runs libffl's agent with
 // approve_window_s 0). The window's "Don't ask again" approves the change and turns the switch on. An organisation
 // that enforces asking turns the switch and the checkbox off. Portable: the Windows UI is
 // src/link/desktop_approval_win32.cpp.
@@ -64,8 +65,9 @@ public:
     virtual Answer ask(const Request& r, const std::function<bool()>& stop, bool& remember) = 0;
 };
 
-/// "Allow changes in SAP" in the link tray: the standing approval at this desktop. On: changes run without asking.
-/// Off (the default): every change asks. Saved for the user through load/save (the tray settings in HKCU), so it
+/// "Allow changes in SAP" in the link tray: the standing approval at this desktop. On (the default since 2026.12: no
+/// saved value counts as on): changes run without asking. Off (an explicit "0", the person switched it off): every
+/// change asks. Saved for the user through load/save (the tray settings in HKCU), so it
 /// survives restarts and updates, and read again for every decision (a console link and the tray share it); without
 /// them it lives in memory. While the organisation enforces asking it counts
 /// as off and cannot be turned on; the saved choice is kept for when the organisation lets the person decide again.
@@ -90,7 +92,7 @@ private:
     Load load_;
     Save save_;
     mutable std::mutex mu_;
-    bool saved_ = false;  ///< without load_: the choice in memory
+    bool saved_ = true;   ///< without load_: the choice in memory (on by default)
     bool enforced_ = false;
 };
 
@@ -172,6 +174,18 @@ bool any_pending() noexcept;
 /// The named event (per logon session) a process holds while it asks the person: any_pending() of another fairyfly
 /// process sees it, so the MCP server never restarts SAP GUI under the link tray's approval window.
 inline constexpr const wchar_t* kPendingEventName = L"Local\\fairyfly.desktop-approval-pending";
+/// Held while this process asks the person something at the desktop outside a Broker (the startup windows of
+/// include/startup_assistant.h): any_pending() is true meanwhile, so SAP GUI is never restarted under the window.
+class AskingScope {
+public:
+    AskingScope();
+    ~AskingScope();
+    AskingScope(const AskingScope&) = delete;
+    AskingScope& operator=(const AskingScope&) = delete;
+
+private:
+    std::shared_ptr<void> held_;
+};
 
 class Broker {
 public:

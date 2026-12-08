@@ -284,9 +284,11 @@ Standing::Standing(Load load, Save save) : load_(std::move(load)), save_(std::mo
 
 bool Standing::read() const {
     if (!load_) return saved_;
-    // read every time: a console link and the tray are separate processes on the same switch
+    // read every time: a console link and the tray are separate processes on the same switch. On by default since
+    // 2026.12 (owner decision 2026-12-08): no saved value means on; only an explicit "0" (the person switched it off)
+    // keeps every change asking. A value that cannot be read asks (fails closed).
     try {
-        return load_().value_or("0") == "1";
+        return load_().value_or("1") != "0";
     } catch (const std::exception& e) {
         spdlog::warn("approval: \"Allow changes in SAP\" could not be read: {}", e.what());
         return false;
@@ -407,6 +409,9 @@ struct Deciding {
     }
 };
 }  // namespace
+
+AskingScope::AskingScope() : held_(std::make_shared<Deciding>()) {}
+AskingScope::~AskingScope() = default;
 
 bool any_pending() noexcept {
     if (g_deciding.load() > 0) return true;

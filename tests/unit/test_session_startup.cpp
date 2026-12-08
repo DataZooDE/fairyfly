@@ -300,6 +300,20 @@ TEST_CASE("Changes after launch prevent automatic login", "[startup][startup-dis
     CHECK(fixture.calls == std::vector<std::string>{"gui_session_list", "gui_session_launch"});
 }
 
+TEST_CASE("Automatic SAP startup is on by default; only an explicit off keeps it off", "[startup][defaults]") {
+    using namespace fairyfly;
+    Settings settings;   // nothing saved: a new installation
+    CHECK(startup::read_local(settings, true, false).local_enabled);
+    CHECK(startup::sap_startup_enabled(std::nullopt));
+    CHECK(startup::sap_startup_enabled(std::string("1")));
+    CHECK_FALSE(startup::sap_startup_enabled(std::string("0")));   // the person unticked it
+    settings.values[tray::kAllowSapStartupSetting] = "0";
+    CHECK_FALSE(startup::read_local(settings, true, true).local_enabled);
+    // headless: the global option is on by default (GlobalOptions), --no-sap-startup passes false
+    CHECK(startup::read_local(settings, false, true).local_enabled);
+    CHECK_FALSE(startup::read_local(settings, false, false).local_enabled);
+}
+
 TEST_CASE("Startup settings use checkbox for trays and explicit flag for headless runs", "[startup]") {
     using namespace fairyfly;
     Settings settings;
@@ -316,21 +330,23 @@ TEST_CASE("Startup settings use checkbox for trays and explicit flag for headles
 TEST_CASE("Default SAP connection is saved locally without enabling startup", "[startup]") {
     using namespace fairyfly;
     Settings settings;
+    settings.values[tray::kAllowSapStartupSetting] = "0";
     REQUIRE(startup::configure_default(settings, "Bigfox").status == Result::Status::Success);
     CHECK(settings.get(tray::kSapDefaultConnectionSetting) == "Bigfox");
-    CHECK_FALSE(startup::read_local(settings, true, false).local_enabled);
+    CHECK_FALSE(startup::read_local(settings, true, false).local_enabled);   // saving a default does not switch it on
     CHECK(startup::configure_default(settings, "  ").status == Result::Status::Error);
     CHECK(settings.get(tray::kSapDefaultConnectionSetting) == "Bigfox");
     settings.writable = false;
     CHECK(startup::configure_default(settings, "Other").status == Result::Status::Error);
 }
 
-TEST_CASE("SAP startup requires local opt in with actionable instructions", "[startup]") {
+TEST_CASE("SAP startup switched off locally says how to switch it on again", "[startup]") {
     const auto result = check(Policy{false, false, false, "Bigfox"});
     REQUIRE(result.has_value());
     CHECK(result->error["code"] == "SAP_AUTOSTART_DISABLED");
     CHECK(result->error.dump().find("Allow automatic SAP startup") != std::string::npos);
-    CHECK(result->error.dump().find("--allow-sap-startup") != std::string::npos);
+    CHECK(result->error.dump().find("--no-sap-startup") != std::string::npos);
+    CHECK(result->error.dump().find("start SAP and log on") != std::string::npos);
 }
 
 TEST_CASE("Link startup needs gateway permission even with local opt in", "[startup]") {
@@ -344,6 +360,9 @@ TEST_CASE("SAP startup requires a configured local default", "[startup]") {
     const auto result = check(Policy{true, false, false, ""});
     REQUIRE(result.has_value());
     CHECK(result->error["code"] == "SAP_AUTOSTART_DEFAULT_MISSING");
+    // the tray's window and the console command both named
+    CHECK(result->error.dump().find("fairyfly session default NAME") != std::string::npos);
+    CHECK(result->error.dump().find("window") != std::string::npos);
 }
 
 TEST_CASE("Local startup does not depend on gateway permission", "[startup]") {

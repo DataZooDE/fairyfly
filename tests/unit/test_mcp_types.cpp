@@ -22,8 +22,8 @@ TEST_CASE("MCP shared type defaults", "[mcp]") {
     CHECK(p.max_calls_per_minute == 120);
 
     ServeOptions s;
-    CHECK_FALSE(s.read_only);
-    CHECK_FALSE(s.allow_write);
+    CHECK_FALSE(s.read_only);   // write mode is the default since 2026.12
+    CHECK(s.allow_write);       // no effect any more; kept for old command lines and mcp.yaml files
     CHECK(s.transport == "stdio");
     CHECK(s.format == "markdown");
     CHECK(s.max_image_bytes == 2097152);

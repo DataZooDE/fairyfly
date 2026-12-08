@@ -99,7 +99,10 @@ TEST_CASE("check_call refuses write tools in read-only mode", "[mcp][policy]") {
     const auto d = check_call(fill_spec(), json{{"element", "x"}, {"value", "y"}}, read_only_policy(), no_env);
     REQUIRE_FALSE(d.allowed);
     REQUIRE(d.code == "TOOL_UNAVAILABLE_READ_ONLY");
-    REQUIRE(d.message == "The fairyfly server runs read-only; ask the user to restart it with `mcp --allow-write`");
+    REQUIRE(d.message.rfind("The fairyfly server runs read-only; the person at the desktop switched it to read-only", 0) == 0);
+    REQUIRE(d.message.find("FAIRYFLY_READ_ONLY=1") != std::string::npos);
+    REQUIRE(d.message.find("Read-only mode") != std::string::npos);
+    REQUIRE(d.message.find("--allow-write") == std::string::npos);
 }
 
 TEST_CASE("check_call refuses destructive launch/login/disconnect options in read-only mode", "[mcp][policy]") {

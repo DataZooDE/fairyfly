@@ -115,8 +115,8 @@ std::vector<KeySpec> build_specs() {
     add(with(list("owner.sap_identities", d.owner_sap_identities,
              "Exact uppercase SID/CLIENT/USER identities allowed through the HTTP endpoint", "legacy unrestricted mode"), {}, &mcp::ServeOptions::owner_sap_identities));
 
-    add(with(make("mode.read_only", ValueType::Bool, Value{d.read_only}, "Force the read-only guard (without allow_write the guard is on anyway)"), {"--read-only"}, &mcp::ServeOptions::read_only));
-    add(with(make("mode.allow_write", ValueType::Bool, Value{d.allow_write}, "Write mode: expose write tools and turn the guard off. FAIRYFLY_READ_ONLY=1 still wins"), {"--allow-write"}, &mcp::ServeOptions::allow_write));
+    add(with(make("mode.read_only", ValueType::Bool, Value{d.read_only}, "Read-only guard: refuse state-changing actions and hide write tools (otherwise write mode)"), {"--read-only"}, &mcp::ServeOptions::read_only));
+    add(with(make("mode.allow_write", ValueType::Bool, Value{d.allow_write}, "No effect since 2026.12 (write mode unless read_only); kept for old files. FAIRYFLY_READ_ONLY=1 wins"), {"--allow-write"}, &mcp::ServeOptions::allow_write));
 
     k = make("limits.max_result_chars", ValueType::Int, n(d.max_result_chars), "Truncate text results beyond this many characters");
     k.min = 100; k.max = 100000000;
@@ -353,7 +353,9 @@ struct Walker {
         const auto aw = out.config.get_bool("mode.allow_write");
         if (ro && aw && *ro && *aw) {
             const auto it = out.config.lines.find("mode.allow_write");
-            issue(Severity::Error, "CONFIG_CONFLICT", "mode.read_only and mode.allow_write cannot both be true",
+            // allow_write has no effect since write mode became the default: read_only wins, a warning only
+            issue(Severity::Warning, "CONFIG_CONFLICT", "mode.read_only and mode.allow_write are both true: read_only wins "
+                  "(allow_write has no effect; write mode is the default)",
                   it == out.config.lines.end() ? 0 : it->second, "mode.allow_write");
         }
     }
