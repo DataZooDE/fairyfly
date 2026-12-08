@@ -237,7 +237,7 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
     if (!checked.ok()) return deny(checked.code, checked.message);
     // The read-only promise: a read-only grant must not run against a write-mode fairyfly.
     if (have_fill && !g.allow_write && !cfg_.allow_local_write_mode && !tools_->per_call_read_only())
-        return deny("LOCAL_WRITE_MODE", "local fairyfly runs in write mode but the policy grants read-only; restart fairyfly without --allow-write");
+        return deny("LOCAL_WRITE_MODE", "local fairyfly runs in write mode (its default since 2026.12.08) but the policy grants read-only; restart fairyfly with --read-only (or FAIRYFLY_READ_ONLY=1)");
     // a fill, or a step fairyfly's read-only guard refuses (it runs with the guard on under a read-only grant)
     if ((checked.writes || checked.read_only_refused) && !g.allow_write) return deny("WRITE_DENIED", "write tools are not granted");
     // a transaction list binds the screen only where fairyfly applies it per call (the gateway checks the same caps)
