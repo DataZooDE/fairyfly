@@ -102,7 +102,7 @@ struct MenuItem {
 /// The menu entries both trays build from.
 MenuItem item(std::string label, TrayAction action, bool enabled = true);
 MenuItem separator();
-/// "fairyfly <version>", greyed out above "Check for updates": which fairyfly answers.
+/// "fairyfly <version>", greyed out below "Check for updates": which fairyfly answers.
 MenuItem version_item();
 /// A tooltip as the notification area shows it: at most 127 UTF-16 units, cut between characters, with "...".
 std::string fit_tooltip(const std::string& text);

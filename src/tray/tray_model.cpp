@@ -150,8 +150,8 @@ TrayMenuModel build_menu(const mcp::ServerStatus& status, const TrayState& state
         cloud.children.push_back(item(state.pair_window ? "Pair again..." : "Pair again (console)", TrayAction::LinkPair));
     }
     model.items.push_back(std::move(cloud));
-    model.items.push_back(version_item());
     if (state.self_update) model.items.push_back(item("Check for updates (console)", TrayAction::UpdateCheck));
+    model.items.push_back(version_item());
     model.items.push_back(separator());
 
     model.items.push_back(item("Quit", TrayAction::Quit));
