@@ -1,6 +1,7 @@
 #include <algorithm>
 
 #include "include/link/link_state_names.h"
+#include "include/startup_settings.h"
 #include "include/tray/mcp_tray.h"
 #include "include/build_version.h"
 #include "include/version.h"
@@ -10,7 +11,7 @@ void append_sap_startup_menu(TrayMenuModel& menu, TraySettings* settings) {
     if (!settings) return;
     auto entry = item("Allow automatic SAP startup", TrayAction::ToggleSapStartup);
     entry.checkable = true;
-    entry.checked = settings->get(kAllowSapStartupSetting).value_or("0") == "1";
+    entry.checked = startup::sap_startup_enabled(settings->get(kAllowSapStartupSetting));
     const auto permissions = std::find_if(menu.items.begin(), menu.items.end(), [](const MenuItem& candidate) {
         return candidate.action == TrayAction::LinkToggleWrites || candidate.action == TrayAction::ToggleReadOnly;
     });
@@ -25,7 +26,7 @@ void append_sap_startup_menu(TrayMenuModel& menu, TraySettings* settings) {
 
 bool toggle_sap_startup(TraySettings* settings, TrayHost* host, const std::string& title) {
     if (!settings) return false;
-    const bool enabled = settings->get(kAllowSapStartupSetting).value_or("0") == "1";
+    const bool enabled = startup::sap_startup_enabled(settings->get(kAllowSapStartupSetting));
     if (!enabled && (!host || !host->confirm(title,
         "Allow Fairyfly to start your local default SAP connection when a task needs a session and sign in using locally stored credentials or SSO?\n\n"
         "This setting applies to both tray modes. Startup through the cloud link also needs your organisation's permission. "
@@ -135,7 +136,8 @@ TrayMenuModel build_menu(const mcp::ServerStatus& status, const TrayState& state
     const LinkView& lv = state.link;
     if (!lv.paired) {
         cloud.children.push_back(item("Not connected to the fairyfly cloud", TrayAction::None, false));
-        cloud.children.push_back(item("Connect to cloud... (pair in a console)", TrayAction::LinkPair));
+        cloud.children.push_back(item(state.pair_window ? "Connect to cloud..." : "Connect to cloud... (pair in a console)",
+                                      TrayAction::LinkPair));
     } else {
         cloud.children.push_back(item(lv.organisation + " (" + lv.account + "): " + lv.state, TrayAction::None, false));
         if (lv.gateway_sap_startup_allowed == false)
@@ -145,7 +147,7 @@ TrayMenuModel build_menu(const mcp::ServerStatus& status, const TrayState& state
         if (lv.paused) cloud.children.push_back(item("Resume", TrayAction::LinkResume));
         else cloud.children.push_back(item("Pause", TrayAction::LinkPause));
         cloud.children.push_back(item("Health check (console)", TrayAction::LinkStatus));
-        cloud.children.push_back(item("Pair again (console)", TrayAction::LinkPair));
+        cloud.children.push_back(item(state.pair_window ? "Pair again..." : "Pair again (console)", TrayAction::LinkPair));
     }
     model.items.push_back(std::move(cloud));
     model.items.push_back(version_item());

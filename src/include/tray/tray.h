@@ -86,6 +86,7 @@ struct TrayState {
     bool start_notice = true;      ///< balloon once when the server is up (always shown when it has warnings)
     LinkView link;                 ///< refreshed on every tick
     bool self_update = true;       ///< "Check for updates"; false in an MSIX build (packaging::self_updates)
+    bool pair_window = false;      ///< the pairing items open the pairing window (TrayServices::open_pair_window)
 };
 
 struct MenuItem {
@@ -209,14 +210,20 @@ inline constexpr const char* kAutostartDefaultedSetting = "link-autostart-defaul
 inline constexpr const char* kLinkAllowChangesSetting = "link_allow_changes";   ///< "Allow changes in SAP" (approval::Standing)
 inline constexpr const char* kAllowSapStartupSetting = "allow_sap_startup";
 inline constexpr const char* kSapDefaultConnectionSetting = "sap_default_connection";
+/// The MCP tray's "Read-only mode" (since 2026.12 write mode is the default): "1" keeps the tray's server read-only
+/// across restarts, absent or "0" is write mode. --read-only / mode.read_only / FAIRYFLY_READ_ONLY=1 win.
+inline constexpr const char* kMcpReadOnlySetting = "mcp_read_only";
 /// The user's proxy setting (include/link/proxy_config.h: `fairyfly proxy set`, the link tray's "Network / proxy...").
 inline constexpr const char* kProxyModeSetting = "proxy_mode";
 inline constexpr const char* kProxyServerSetting = "proxy_server";
 inline constexpr const char* kProxyBypassSetting = "proxy_bypass";
 inline constexpr const char* kProxyPacSetting = "proxy_pac_url";
+/// The person answered No to the SAP GUI Scripting offer at a tray start (include/sap_scripting_setup.h).
+inline constexpr const char* kSapScriptingOfferDeclinedSetting = "sap_scripting_offer_declined";
 inline constexpr const char* kTraySettingNames[] = {kProxyModeSetting, kProxyServerSetting, kProxyBypassSetting, kProxyPacSetting,
                                                  kAutostartDefaultedSetting, kLinkAllowChangesSetting,
-                                                 kAllowSapStartupSetting, kSapDefaultConnectionSetting};
+                                                 kAllowSapStartupSetting, kSapDefaultConnectionSetting, kMcpReadOnlySetting,
+                                                 kSapScriptingOfferDeclinedSetting};
 void append_sap_startup_menu(TrayMenuModel& menu, TraySettings* settings);
 class TrayHost;
 // Cancellation leaves the setting unchanged and is not a storage error.
@@ -370,6 +377,9 @@ struct TrayServices {
     std::chrono::milliseconds update_check_delay{30000};
     TrayClaim claim;   ///< a held single-instance guard (another installation's tray, a removed one's)
     TraySettings* settings = nullptr;
+    /// optional: opens the pairing window (modal, on the UI thread; include/tray/pair_window.h); without it "Connect to
+    /// cloud..." runs `link pair` in a console
+    std::function<void()> open_pair_window;
 };
 
 /// The effects both trays' menus share: open a file or folder, run a command in a console that stays open, start
@@ -456,9 +466,11 @@ struct AutostartView {
 /// Status line, Pause/Resume, Allow changes in SAP, Health check, Pair again (unpaired: Pair with the fairyfly cloud),
 /// Start local MCP server, Start with Windows, Open log/audit trail folder, Check for updates (not without
 /// `self_update`: an MSIX build), Quit. With `proxy_window` also "Network / proxy..." (paired or not: pairing needs
-/// the proxy too), after the link's items.
+/// the proxy too), after the link's items. With `pair_window` the pairing items open the pairing window ("Pair with
+/// the fairyfly cloud...", "Pair again..."); without it they say that `link pair` runs in a console.
 TrayMenuModel build_link_menu(const LinkView& link, const LinkWritesView& writes = {}, const McpTrayView& mcp = {},
-                              const AutostartView& autostart = {}, bool self_update = true, bool proxy_window = false);
+                              const AutostartView& autostart = {}, bool self_update = true, bool proxy_window = false,
+                              bool pair_window = false);
 inline constexpr const char* kProxyMenuItem = "Network / proxy...";
 
 struct LinkTrayServices {
@@ -481,6 +493,9 @@ struct LinkTrayServices {
     TraySettings* settings = nullptr;
     /// optional: opens the "Network / proxy..." window (modal, on the UI thread); without it the menu has no such item
     std::function<void()> open_proxy_window;
+    /// optional: opens the pairing window (modal, on the UI thread; include/tray/pair_window.h); without it "Pair with
+    /// the fairyfly cloud" runs `link pair` in a console
+    std::function<void()> open_pair_window;
 };
 
 class LinkTrayController : public TrayListener {

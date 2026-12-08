@@ -775,6 +775,65 @@ TEST_CASE("link tray menu: an unpaired desktop is led to pairing", "[tray][link_
     CHECK(m.icon == IconState::Stopped);
 }
 
+TEST_CASE("link tray menu: with the pairing window the pairing items name no console", "[tray][link_tray][menu][pair]") {
+    auto m = build_link_menu(LinkView{}, {}, {}, {}, true, false, true);
+    const MenuItem* pair = find_item(m, TrayAction::LinkPair);
+    REQUIRE(pair != nullptr);
+    CHECK(pair->label == "Pair with the fairyfly cloud...");
+    m = build_link_menu(paired("connected"), {}, {}, {}, true, false, true);
+    pair = find_item(m, TrayAction::LinkPair);
+    REQUIRE(pair != nullptr);
+    CHECK(pair->label == "Pair again...");
+    // without the window: the console, as before
+    CHECK(find_item(build_link_menu(paired("connected")), TrayAction::LinkPair)->label == "Pair again (console)");
+}
+
+TEST_CASE("link tray controller: pairing opens the window when there is one, else `link pair` in a console", "[tray][link_tray][controller][pair]") {
+    Fixture f;
+    LinkTrayServices services;
+    services.host = &f.host;
+    services.launcher = &f.launcher;
+    services.link = &f.link;
+    int opened = 0;
+    services.open_pair_window = [&] { ++opened; };
+    {
+        LinkTrayController controller(services, f.paths);
+        CHECK(find_item(controller.menu(), TrayAction::LinkPair)->label == "Pair with the fairyfly cloud...");
+        controller.on_action(TrayAction::LinkPair);
+        CHECK(opened == 1);
+        CHECK(f.launcher.requests.empty());   // no console
+    }
+    services.open_pair_window = nullptr;
+    LinkTrayController console(services, f.paths);
+    CHECK(find_item(console.menu(), TrayAction::LinkPair)->label == "Pair with the fairyfly cloud... (console)");
+    console.on_action(TrayAction::LinkPair);
+    CHECK(opened == 1);
+    REQUIRE(f.launcher.requests.size() == 1);
+    CHECK(f.launcher.requests[0].command_line.find("link pair") != std::string::npos);
+    CHECK(f.launcher.requests[0].new_console);
+}
+
+TEST_CASE("tray controller: Connect to cloud opens the pairing window when there is one", "[tray][controller][link][pair]") {
+    Fixture f;
+    TrayServices services;
+    services.host = &f.host;
+    services.opener = &f.opener;
+    services.launcher = &f.launcher;
+    services.link = &f.link;
+    int opened = 0;
+    services.open_pair_window = [&] { ++opened; };
+    TrayController controller(f.control, &f.runner, services, f.paths, TrayState{});
+    CHECK(link_labels(controller.menu()) ==
+          std::vector<std::string>{"Not connected to the fairyfly cloud [off]", "Connect to cloud..."});
+    controller.on_action(TrayAction::LinkPair);
+    CHECK(opened == 1);
+    CHECK(f.launcher.requests.empty());
+    TrayState st;
+    st.pair_window = true;
+    st.link = paired("connected");
+    CHECK(link_labels(build_menu(make_status(true, true), st)).back() == "Pair again...");
+}
+
 TEST_CASE("link tray menu: Start local MCP server, checked and disabled while it runs", "[tray][link_tray][menu]") {
     CHECK(find_item(build_link_menu(paired("connected")), TrayAction::StartMcpServer) == nullptr);   // nothing to start it with
     McpTrayView mcp;
@@ -1346,8 +1405,10 @@ TEST_CASE("SAP startup confirmation handles unavailable UI and save failures", "
     } settings;
     FakeHost host;
     FakeControl control;
-    CHECK(toggle_sap_startup(&settings, nullptr, "test"));
-    CHECK_FALSE(settings.get(kAllowSapStartupSetting).has_value());
+    settings.values[kAllowSapStartupSetting] = "0";   // switched off: turning it on needs a confirmation
+    CHECK(toggle_sap_startup(&settings, nullptr, "test"));   // no UI to confirm: unchanged, not a storage error
+    CHECK(settings.get(kAllowSapStartupSetting) == "0");
+    settings.values.erase(kAllowSapStartupSetting);
     TrayServices mcp_services;
     mcp_services.settings = &settings;
     mcp_services.host = &host;
@@ -1375,7 +1436,7 @@ TEST_CASE("SAP startup confirmation handles unavailable UI and save failures", "
     exercise(link, "fairyfly link");
 }
 
-TEST_CASE("Both trays share a persistent opt-in for SAP startup", "[tray][startup]") {
+TEST_CASE("Both trays share a persistent switch for SAP startup, on by default", "[tray][startup][defaults]") {
     FakeSettings settings;
     FakeHost host;
     FakeControl control;
@@ -1391,18 +1452,23 @@ TEST_CASE("Both trays share a persistent opt-in for SAP startup", "[tray][startu
     REQUIRE(entry);
     CHECK(entry->label == "Allow automatic SAP startup");
     CHECK(entry->checkable);
-    CHECK_FALSE(entry->checked);
-    mcp.on_action(TrayAction::ToggleSapStartup);
-    CHECK(settings.get(kAllowSapStartupSetting) == "1");
+    CHECK(entry->checked);   // nothing saved: on (since 2026.12), without any dialog
+    CHECK(host.confirms.empty());
+    mcp.on_action(TrayAction::ToggleSapStartup);   // switching it off asks nothing
+    CHECK(settings.get(kAllowSapStartupSetting) == "0");
+    CHECK(host.confirms.empty());
     menu = link.menu();
     entry = find_item(menu, TrayAction::ToggleSapStartup);
     REQUIRE(entry);
-    CHECK(entry->checked);
-    link.on_action(TrayAction::ToggleSapStartup);
-    CHECK(settings.get(kAllowSapStartupSetting) == "0");
+    CHECK_FALSE(entry->checked);   // the explicit off is shared and stays off
+    host.confirm_answer = true;
+    link.on_action(TrayAction::ToggleSapStartup);   // turning it on again confirms (the link tray has no host here)
     menu = mcp.menu();
     REQUIRE(find_item(menu, TrayAction::ToggleSapStartup));
     CHECK_FALSE(find_item(menu, TrayAction::ToggleSapStartup)->checked);
+    mcp.on_action(TrayAction::ToggleSapStartup);
+    CHECK(host.confirms.size() == 1);
+    CHECK(settings.get(kAllowSapStartupSetting) == "1");
 }
 
 TEST_CASE("SAP startup follows SAP permissions without replacing the bold status line", "[tray][startup][placement]") {
@@ -1464,10 +1530,13 @@ TEST_CASE("tray settings: \"Allow changes in SAP\" is stored under its name in t
     // review 2026-10-27 (Codex): the link and the approval test each spelled the value and wired Standing themselves
     auto settings = std::make_shared<FakeSettings>();
     const auto standing = fairyfly::link::saved_standing(settings);
-    CHECK_FALSE(standing->on());
+    CHECK(standing->on());   // nothing saved: on since 2026.12
+    CHECK(standing->set(false));
+    CHECK(settings->values.at(kLinkAllowChangesSetting) == "0");
+    CHECK_FALSE(fairyfly::link::saved_standing(settings)->on());   // the explicit off is read back by the next start
     CHECK(standing->set(true));
     CHECK(settings->values.at(kLinkAllowChangesSetting) == "1");
-    CHECK(fairyfly::link::saved_standing(settings)->on());   // read back by the next start
+    CHECK(fairyfly::link::saved_standing(settings)->on());
     CHECK(std::find(std::begin(kTraySettingNames), std::end(kTraySettingNames), std::string(kLinkAllowChangesSetting)) !=
           std::end(kTraySettingNames));
     CHECK(std::find(std::begin(kTraySettingNames), std::end(kTraySettingNames), std::string(kAutostartDefaultedSetting)) !=
@@ -2067,5 +2136,27 @@ TEST_CASE("a start by COM for the toast activator names no other installation's 
     CHECK_FALSE(ran);
     CHECK(instances.asked.empty());
     CHECK(f.host.boxes.empty());
+}
+
+TEST_CASE("tray controller: the read-only switch is remembered for the next start", "[tray][controller][defaults]") {
+    Fixture f;
+    FakeSettings settings;
+    TrayServices services;
+    services.host = &f.host;
+    services.settings = &settings;
+    TrayController controller(f.control, &f.runner, services, f.paths);
+    f.control.current = make_status(true, false);   // write mode: the default since 2026.12
+    controller.on_action(TrayAction::ToggleReadOnly);
+    CHECK(f.host.confirms.empty());
+    CHECK(settings.get(kMcpReadOnlySetting) == "1");
+    f.control.current = make_status(true, true);
+    f.host.confirm_answer = false;
+    controller.on_action(TrayAction::ToggleReadOnly);   // declined: stays read-only, and remembered so
+    CHECK(settings.get(kMcpReadOnlySetting) == "1");
+    f.host.confirm_answer = true;
+    controller.on_action(TrayAction::ToggleReadOnly);
+    CHECK(settings.get(kMcpReadOnlySetting) == "0");
+    CHECK(std::find(std::begin(kTraySettingNames), std::end(kTraySettingNames), std::string(kMcpReadOnlySetting)) !=
+          std::end(kTraySettingNames));
 }
 

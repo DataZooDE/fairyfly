@@ -23,6 +23,10 @@
 #include "include/link/desktop_approval.h"
 #include "include/tray/tray.h"
 
+// libffl
+#include "link_state.hpp"
+#include "qr.hpp"
+
 namespace fairyfly::link {
 
 /// "Allow changes in SAP" (approval model v2): the standing approval at this desktop, saved for the user in the tray
@@ -50,12 +54,35 @@ struct LinkOptions {
     bool remove_autostart = false;
 };
 
+/// What the pairing shows the person once the gateway has answered: the QR code, the typed fallback and the number.
+struct PairShown {
+    std::string gateway;     ///< the service's web address (https://fairyfly.io); the fallback page is <gateway>/pair
+    std::string link;        ///< what the QR code encodes
+    std::string code;        ///< typed at <gateway>/pair instead of scanning
+    std::string match;       ///< the number to type on the phone, as the desktop shows it ("048 213")
+    int expires_in = 0;      ///< seconds
+    ffy::qr::Matrix qr;
+};
+
 /// Where `link pair` talks to the person: by default the console (stderr through WriteConsoleW, stdin) and Ctrl+C.
+/// A window (the link tray's pairing window, include/tray/pair_window.h) sets the callbacks: they are called on the
+/// pairing's thread, in this order, and the console text still goes to `out`.
 struct PairIo {
     std::ostream* out = nullptr;              ///< nullptr: the console
     std::istream* in = nullptr;               ///< nullptr: std::cin
     const std::atomic<bool>* stop = nullptr;  ///< nullptr: set by Ctrl+C while pairing
+    /// optional: "Contacting <gateway>..." (before the gateway answers)
+    std::function<void(const std::string& gateway)> on_contacting;
+    /// optional: the QR code, the code and the number are shown
+    std::function<void(const PairShown&)> on_shown;
+    /// optional: asks the person to confirm the account and organisation (pairing_confirmation_text); true only for an
+    /// explicit yes. Without it the console asks (libffl confirm_pairing on in/out: "Type yes to confirm").
+    std::function<bool(const std::string& text)> confirm;
 };
+
+/// The account check libffl's confirm_pairing shows in the console, without the console's "Type yes to confirm: "
+/// prompt and the leading line break: the same words for a window, so they cannot drift apart.
+std::string pairing_confirmation_text(const ffy::link::State& state);
 
 /// Shows "Contacting <gateway>..." at once, then the QR code, the code and the number; waits for the phone and the
 /// confirmation at the desktop. Ctrl+C (or *io.stop) ends it within a fraction of a second: PAIRING_CANCELLED.

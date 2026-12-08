@@ -14,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -304,6 +305,19 @@ std::string default_state_path() {
     return path.string();
 }
 
+std::string pairing_confirmation_text(const ffy::link::State& state) {
+    std::istringstream none;   // no answer: confirm_pairing only writes its text
+    std::ostringstream text;
+    ffy::link::confirm_pairing(state, none, text);
+    std::string s = text.str();
+    static const std::string prompt = "Type yes to confirm: ";
+    if (s.size() >= prompt.size() && s.compare(s.size() - prompt.size(), prompt.size(), prompt) == 0) s.resize(s.size() - prompt.size());
+    const auto first = s.find_first_not_of('\n');
+    s.erase(0, first == std::string::npos ? s.size() : first);
+    while (!s.empty() && (s.back() == '\n' || s.back() == ' ')) s.pop_back();
+    return s;
+}
+
 Result link_pair(const LinkOptions& options, const PairIo& io) {
     // stderr (the console): stdout carries the command's JSON result
     std::unique_ptr<ConsoleStream> console;
@@ -336,6 +350,7 @@ Result link_pair(const LinkOptions& options, const PairIo& io) {
     while (o.gateway.size() > 8 && o.gateway.back() == '/') o.gateway.pop_back();
     try {
         out << "Contacting " << o.gateway << "\xE2\x80\xA6" << std::endl;
+        if (io.on_contacting) io.on_contacting(o.gateway);
         auto pc = std::make_shared<ffy::link::PairingClient>(o.gateway, host_name(), "Windows", fairyfly::display_version());
         const auto t0 = std::chrono::steady_clock::now();
         auto shown = unless_stopped<ffy::link::PairingDisplay>([pc] { return pc->start(); }, stop);
@@ -348,6 +363,9 @@ Result link_pair(const LinkOptions& options, const PairIo& io) {
             << "Number to type on the phone: " << shown->match << "\n"
             << "Only approve on your own phone. Expires in " << shown->expires_in / 60 << " minutes. Ctrl+C cancels." << std::endl;
         if (!o.qr_png.empty()) std::ofstream(o.qr_png, std::ios::binary) << ffy::qr::to_png(m);
+        if (io.on_shown)
+            io.on_shown(PairShown{o.gateway, shown->link, shown->code, ffy::link::format_pairing_number(shown->match),
+                                  shown->expires_in, m});
 
         // PairingClient::wait without the blocking: poll every 2 s, look at Ctrl+C every 50 ms
         std::optional<ffy::link::State> st;
@@ -367,7 +385,7 @@ Result link_pair(const LinkOptions& options, const PairIo& io) {
         if (auto problem = gateway_url_problem(st->link_url, GatewayUrlKind::WebSocket))
             return error("PAIRING_FAILED", "the gateway handed out an insecure link address - nothing was saved (" + *problem + ")");
         if (stop) return cancelled();  // Ctrl+C right after the phone approved: do not start reading the answer
-        const bool confirmed = ffy::link::confirm_pairing(*st, in, out);
+        const bool confirmed = io.confirm ? io.confirm(pairing_confirmation_text(*st)) : ffy::link::confirm_pairing(*st, in, out);
         if (stop) return cancelled();  // Ctrl+C at the prompt ends the input as well
         if (!confirmed) return error("PAIRING_NOT_CONFIRMED", "pairing not confirmed on this desktop - nothing was saved");
         ffy::link::save_state(*st, state_path(o));
