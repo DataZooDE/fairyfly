@@ -58,6 +58,24 @@ private:
     }
 };
 
+/// SAP GUI is installed for this user or machine: its keys exist (SAP Logon writes HKCU ...\SAPGUI Front, the installer
+/// HKLM ...\SAP\SAP Shared or ...\SAPGUI Front in either view). Without SAP GUI nothing is offered: a desktop without it
+/// must not get a question about its options.
+bool sap_gui_installed() {
+    const auto exists = [](HKEY root, const wchar_t* path, REGSAM view) {
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(root, path, 0, KEY_QUERY_VALUE | view, &key) != ERROR_SUCCESS) return false;
+        RegCloseKey(key);
+        return true;
+    };
+    if (exists(HKEY_CURRENT_USER, L"Software\\SAP\\SAPGUI Front", 0)) return true;
+    for (const REGSAM view : {static_cast<REGSAM>(KEY_WOW64_64KEY), static_cast<REGSAM>(KEY_WOW64_32KEY)})
+        if (exists(HKEY_LOCAL_MACHINE, L"SOFTWARE\\SAP\\SAP Shared", view) ||
+            exists(HKEY_LOCAL_MACHINE, L"SOFTWARE\\SAP\\SAPGUI Front", view))
+            return true;
+    return false;
+}
+
 using TaskDialogIndirectFn = HRESULT(WINAPI*)(const TASKDIALOGCONFIG*, int*, int*, BOOL*);
 
 TaskDialogIndirectFn task_dialog() {
@@ -155,6 +173,10 @@ std::shared_ptr<Offer> process_offer() {
 void offer_at_tray_start() {
     std::thread([] {
         try {
+            if (!sap_gui_installed()) {
+                spdlog::info("SAP GUI Scripting at the tray start: SAP GUI is not installed, nothing to offer");
+                return;
+            }
             const auto outcome = process_offer()->offer(Offer::Trigger::TrayStart);
             spdlog::info("SAP GUI Scripting at the tray start: {}", outcome_name(outcome));
         } catch (const std::exception& e) {
@@ -166,6 +188,7 @@ void offer_at_tray_start() {
 std::optional<std::string> hint_after_failure(const std::string& code, bool backend_scripting_disabled) {
     try {
         if (backend_scripting_disabled) return server_disabled_hint();
+        if (!sap_gui_installed()) return std::nullopt;
         const bool logon_running = code == "SAP_LOGON_NOT_RUNNING" && !system::probe_sap_gui(0).process_ids.empty();
         if (!failure_may_be_scripting(code, logon_running)) return std::nullopt;
         auto offer = process_offer();
