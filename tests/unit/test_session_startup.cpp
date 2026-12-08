@@ -304,9 +304,13 @@ TEST_CASE("Automatic SAP startup is on by default; only an explicit off keeps it
     using namespace fairyfly;
     Settings settings;   // nothing saved: a new installation
     CHECK(startup::read_local(settings, true, false).local_enabled);
-    CHECK(startup::sap_startup_enabled(std::nullopt));
-    CHECK(startup::sap_startup_enabled(std::string("1")));
-    CHECK_FALSE(startup::sap_startup_enabled(std::string("0")));   // the person unticked it
+    using R = tray::SettingRead;
+    CHECK(startup::sap_startup_enabled(R{}));                                  // absent: on
+    CHECK(startup::sap_startup_enabled(R{R::State::Value, "1"}));
+    CHECK_FALSE(startup::sap_startup_enabled(R{R::State::Value, "0"}));         // the person unticked it
+    CHECK_FALSE(startup::sap_startup_enabled(R{R::State::Value, ""}));          // anything else fails closed
+    CHECK_FALSE(startup::sap_startup_enabled(R{R::State::Value, "2"}));
+    CHECK_FALSE(startup::sap_startup_enabled(R{R::State::Unreadable, ""}));     // e.g. a REG_DWORD or access denied
     settings.values[tray::kAllowSapStartupSetting] = "0";
     CHECK_FALSE(startup::read_local(settings, true, true).local_enabled);
     // headless: the global option is on by default (GlobalOptions), --no-sap-startup passes false

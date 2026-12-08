@@ -23,7 +23,7 @@ TEST_CASE("MCP shared type defaults", "[mcp]") {
 
     ServeOptions s;
     CHECK_FALSE(s.read_only);   // write mode is the default since 2026.12
-    CHECK(s.allow_write);       // no effect any more; kept for old command lines and mcp.yaml files
+    CHECK_FALSE(s.allow_write); // no effect any more; kept for old command lines and mcp.yaml files
     CHECK(s.transport == "stdio");
     CHECK(s.format == "markdown");
     CHECK(s.max_image_bytes == 2097152);

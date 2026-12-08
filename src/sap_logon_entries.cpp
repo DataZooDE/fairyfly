@@ -86,7 +86,7 @@ std::optional<std::filesystem::path> file_url_path(const std::string& url) {
     if (lower(url.substr(0, 5)) != "file:") return std::nullopt;
     std::string rest = url.substr(5);
     if (rest.rfind("///", 0) == 0) rest = rest.substr(3);           // file:///C:/...
-    else if (rest.rfind("//", 0) == 0) rest = "//" + rest.substr(2);  // file://server/share/... (UNC)
+    else if (rest.rfind("//", 0) == 0) return std::nullopt;          // file://server/share/...: a share, never read
     std::string decoded;
     for (size_t i = 0; i < rest.size(); ++i) {
         if (rest[i] == '%' && i + 2 < rest.size() && std::isxdigit(static_cast<unsigned char>(rest[i + 1])) &&
@@ -101,7 +101,12 @@ std::optional<std::filesystem::path> file_url_path(const std::string& url) {
     return std::filesystem::path(decoded);
 }
 
+constexpr std::uintmax_t kMaxFileBytes = 8u * 1024 * 1024;   // a landscape file is a few hundred KB at most
+
 std::optional<std::string> read_whole_file(const std::filesystem::path& path) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size > kMaxFileBytes) return std::nullopt;
     std::ifstream in(path, std::ios::binary);
     if (!in) return std::nullopt;
     std::ostringstream text;
@@ -111,7 +116,22 @@ std::optional<std::string> read_whole_file(const std::filesystem::path& path) {
 
 }  // namespace
 
-std::vector<std::string> landscape_entry_names(const std::string& xml) {
+/// The XML without its comments: a commented-out entry is not listed.
+std::string without_comments(const std::string& xml) {
+    std::string out;
+    size_t at = 0;
+    for (size_t open = xml.find("<!--"); open != std::string::npos; open = xml.find("<!--", at)) {
+        out.append(xml, at, open - at);
+        const size_t close = xml.find("-->", open + 4);
+        if (close == std::string::npos) return out;
+        at = close + 3;
+    }
+    out.append(xml, at, std::string::npos);
+    return out;
+}
+
+std::vector<std::string> landscape_entry_names(const std::string& raw) {
+    const std::string xml = without_comments(raw);
     std::vector<std::string> out;
     for (const auto& attrs : tags(xml, "Service")) {
         const auto type = attrs.find("type");
@@ -123,12 +143,20 @@ std::vector<std::string> landscape_entry_names(const std::string& xml) {
     return out;
 }
 
-std::vector<std::filesystem::path> landscape_includes(const std::string& xml) {
+std::vector<std::filesystem::path> landscape_includes(const std::string& raw) {
+    const std::string xml = without_comments(raw);
     std::vector<std::filesystem::path> out;
     for (const auto& attrs : tags(xml, "Include")) {
         const auto url = attrs.find("url");
         if (url == attrs.end()) continue;
-        if (auto path = file_url_path(url->second)) out.push_back(*path);
+        auto path = file_url_path(url->second);
+        // local files only: a share (\\server\..., file://server/...) would be read while a call waits and may send
+        // the Windows login to that server (crew review); its entries can still be typed into the window
+        if (!path) continue;
+        const std::string text = path->generic_string();
+        if (text.rfind("//", 0) == 0 || text.rfind("\\\\", 0) == 0) continue;
+        out.push_back(*path);
+        if (out.size() >= 8) break;
     }
     return out;
 }

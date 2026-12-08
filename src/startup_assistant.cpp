@@ -82,8 +82,9 @@ Assistant::Assistant(std::shared_ptr<Prompter> prompter, AssistantServices servi
       now_(now ? std::move(now) : std::function<Clock::time_point()>([] { return Clock::now(); })) {}
 
 std::unique_lock<std::timed_mutex> Assistant::take_turn() {
+    // never waits: a call that waited for another window would miss its own deadline (crew review)
     std::unique_lock<std::timed_mutex> turn(asking_, std::defer_lock);
-    (void)turn.try_lock_for(options_.answer_within);
+    (void)turn.try_lock();
     return turn;
 }
 
@@ -104,7 +105,8 @@ Resolution Assistant::choose_default(const std::function<bool()>& cancelled) {
     if (cooling("default")) return cooling_down(what, kDefaultCli, options_.cooldown);
     auto turn = take_turn();
     if (!turn.owns_lock()) return busy(kDefaultCli);
-    // a window that was open while this call waited may have saved it already
+    if (cooling("default")) return cooling_down(what, kDefaultCli, options_.cooldown);   // declined just before
+    // a window that closed just before may have saved it already
     if (services_.current_default && !services_.current_default().empty()) return Resolution{true, {}};
     std::vector<std::string> entries;
     try {
@@ -124,7 +126,8 @@ Resolution Assistant::choose_default(const std::function<bool()>& cancelled) {
                  answer == Answer::Given ? "chosen" : answer == Answer::Declined ? "declined"
                  : answer == Answer::TimedOut ? "not answered" : answer == Answer::Stopped ? "cancelled" : "no window");
     if (answer != Answer::Given) {
-        if (answer == Answer::Declined || answer == Answer::TimedOut) cool("default");
+        // Stopped: the window was shown and the call cancelled (the transport's deadline): also no new window at once
+        if (answer == Answer::Declined || answer == Answer::TimedOut || answer == Answer::Stopped) cool("default");
         return unresolved(answer, what, kDefaultCli, options_.answer_within);
     }
     const Result saved = services_.save_default(chosen);
@@ -149,6 +152,7 @@ Resolution Assistant::ask_credentials(const std::string& connection, const std::
     if (cooling(key)) return cooling_down(what, cli, options_.cooldown);
     auto turn = take_turn();
     if (!turn.owns_lock()) return busy(cli);
+    if (cooling(key)) return cooling_down(what, cli, options_.cooldown);
     CredentialAnswer known;
     try {
         if (auto stored = store->read(name)) {
@@ -175,7 +179,7 @@ Resolution Assistant::ask_credentials(const std::string& connection, const std::
                  outcome == Answer::Given ? "given" : outcome == Answer::Declined ? "declined"
                  : outcome == Answer::TimedOut ? "not answered" : outcome == Answer::Stopped ? "cancelled" : "no window");
     if (outcome != Answer::Given) {
-        if (outcome == Answer::Declined || outcome == Answer::TimedOut) cool(key);
+        if (outcome == Answer::Declined || outcome == Answer::TimedOut || outcome == Answer::Stopped) cool(key);
         return unresolved(outcome, what, cli, options_.answer_within);
     }
     std::string language = answer.language;

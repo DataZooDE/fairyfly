@@ -168,6 +168,7 @@ void finish(Form& f, Answer answer) {
 /// Reads the fields; empties password controls at once, so the typed password stays in one buffer only.
 std::vector<std::wstring> take_values(Form& f) {
     std::vector<std::wstring> values;
+    values.reserve(f.fields.size());   // no reallocation: no unscrubbed copy of the password left in freed memory
     for (size_t i = 0; i < f.fields.size(); ++i) {
         HWND c = GetDlgItem(f.hwnd, kFieldBase + static_cast<int>(i));
         values.push_back(read_text(c));

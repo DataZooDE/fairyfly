@@ -175,7 +175,7 @@ All tools take an optional `connection` (saved connection id) except the ones th
 | Option | Default | Effect |
 |---|---|---|
 | `--read-only` | off | Read-only guard mode (write tools hidden, state-changing actions refused); also `mode.read_only: true`. Write mode is the default since 2026.12 |
-| `--allow-write` | on | No effect since 2026.12 (write mode is the default); accepted so old command lines keep working. `--read-only` wins; `mode.read_only` and `mode.allow_write` both true in one mcp.yaml is a `CONFIG_CONFLICT` warning, not an error |
+| `--allow-write` | off (no effect) | No effect since 2026.12 (write mode is the default); accepted so old command lines keep working. `--read-only` wins; `mode.read_only` and `mode.allow_write` both true in one mcp.yaml is a `CONFIG_CONFLICT` warning, not an error |
 | `--default-connection N` | none | Connection id used when a call omits `connection` |
 | `--format markdown\|json` | markdown | Text format of screen results |
 | `--max-result-chars N` | 60000 | Truncate text results |

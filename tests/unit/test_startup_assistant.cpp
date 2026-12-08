@@ -160,42 +160,50 @@ TEST_CASE("A default that cannot be saved is not reported as resolved", "[startu
     CHECK(joined(r).find("could not be saved") != std::string::npos);
 }
 
-TEST_CASE("Only one startup window at a time; a waiting call uses what the open one saved", "[startup][assistant]") {
+TEST_CASE("Only one startup window at a time; a concurrent call is told at once and never waits", "[startup][assistant]") {
     Rig rig;
     auto assistant = rig.make();
-    std::promise<void> opened;
-    std::promise<void> release;
+    std::promise<void> opened, release;
     auto release_future = release.get_future().share();
+    std::atomic<int> opened_count{0};
+    // immutable for the whole test: the first window blocks until released, no other window may open
     rig.prompter->while_open = [&] {
-        opened.set_value();
-        release_future.wait();
+        if (opened_count++ == 0) {
+            opened.set_value();
+            release_future.wait();
+        }
     };
     auto first = std::async(std::launch::async, [&] { return assistant->choose_default({}); });
-    opened.get_future().wait();
-    rig.prompter->while_open = nullptr;
-    auto second = std::async(std::launch::async, [&] { return assistant->choose_default({}); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    opened.get_future().wait();   // the first window is open now
+    const auto concurrent = assistant->choose_default({});
+    CHECK_FALSE(concurrent.resolved);
+    CHECK(joined(concurrent).find("Another fairyfly window") != std::string::npos);
+    const auto other_kind = assistant->ask_credentials("Bigfox", {});   // one window at a time, of any kind
+    CHECK(joined(other_kind).find("Another fairyfly window") != std::string::npos);
     release.set_value();
     CHECK(first.get().resolved);
-    CHECK(second.get().resolved);
-    CHECK(rig.prompter->asked_default == 1);   // the second call waited and found the saved default
+    CHECK(opened_count == 1);
+    CHECK(assistant->choose_default({}).resolved);   // saved meanwhile: no second window
+    CHECK(rig.prompter->asked_default == 1);
+}
 
-    Rig busy;
-    busy.options.answer_within = std::chrono::seconds(0);
-    auto quick = busy.make();
-    std::promise<void> busy_opened, busy_release;
-    auto busy_release_future = busy_release.get_future().share();
-    busy.prompter->while_open = [&] {
-        busy_opened.set_value();
-        busy_release_future.wait();
-    };
-    auto holder = std::async(std::launch::async, [&] { return quick->choose_default({}); });
-    busy_opened.get_future().wait();
-    const auto refused = quick->choose_default({});
-    busy_release.set_value();
-    holder.get();
-    CHECK_FALSE(refused.resolved);
-    CHECK(joined(refused).find("Another fairyfly window") != std::string::npos);
+TEST_CASE("A window the call cancelled also starts the cooldown", "[startup][assistant]") {
+    for (const auto answer : {Answer::Stopped, Answer::Declined, Answer::TimedOut}) {
+        Rig rig;
+        rig.prompter->default_answer = answer;
+        rig.prompter->credentials_answer = answer;
+        auto assistant = rig.make();
+        CHECK_FALSE(assistant->choose_default({}).resolved);
+        CHECK_FALSE(assistant->ask_credentials("Bigfox", {}).resolved);
+        CHECK(joined(assistant->choose_default({})).find("does not ask again") != std::string::npos);
+        CHECK(joined(assistant->ask_credentials("Bigfox", {})).find("does not ask again") != std::string::npos);
+        CHECK(rig.prompter->asked_default == 1);
+        CHECK(rig.prompter->asked_credentials == 1);
+        rig.now += rig.options.cooldown + std::chrono::seconds(1);
+        rig.prompter->default_answer = Answer::Given;
+        CHECK(assistant->choose_default({}).resolved);
+        CHECK(rig.prompter->asked_default == 2);
+    }
 }
 
 TEST_CASE("SAP logon details are stored as `credentials set` does, and the password is never logged", "[startup][assistant][cred]") {
@@ -284,6 +292,11 @@ TEST_CASE("SAP Logon entries come from the landscape file, its includes, else sa
     REQUIRE(includes.size() == 1);
     CHECK(includes[0].generic_string() == "C:/Share/SAP Global/SAPUILandscapeGlobal.xml");
 
+    // commented-out entries are not listed; shares are never read (no Windows login sent to another server)
+    CHECK(sap::landscape_entry_names(R"(<Services><!-- <Service type="SAPGUI" name="Old"/> --><Service type="SAPGUI" name="New"/></Services>)") ==
+          std::vector<std::string>{"New"});
+    CHECK(sap::landscape_includes(R"(<Include url="file://fileserver/share/global.xml"/><Include url="file:///D:/l.xml"/>)").size() == 1);
+
     const std::string ini = "[Description]\nItem2=Second\nItem1=First\n[Server]\nItem1=host\n";
     CHECK(sap::saplogon_ini_entry_names(ini) == std::vector<std::string>{"First", "Second"});
 
@@ -322,6 +335,7 @@ struct DispatchRig {
     std::vector<Argv> calls;
     bool local_enabled = true;
     bool link_request = false, gateway_allowed = false;
+    std::string http_peer;   ///< set: an HTTP call from this address
     std::function<Result(const Argv&)> handler = [](const Argv& argv) {
         if (argv.size() > 1 && argv[0] == "session" && argv[1] == "list")
             return Result::ok({{"connections", json::array()}, {"total_connections", 0}, {"total_sessions", 0}});
@@ -340,6 +354,10 @@ struct DispatchRig {
         ctx.request_id = 1;
         ctx.link_request = link_request;
         ctx.sap_startup_granted = gateway_allowed;
+        if (!http_peer.empty()) {
+            ctx.http = true;
+            ctx.principal.remote_addr = http_peer;
+        }
         return d.call_tool("gui_screen_read", json::object(), ctx);
     }
     bool launched(const std::string& name) const {
@@ -381,6 +399,16 @@ TEST_CASE("An unanswered default window keeps the error code and says what to do
 
 TEST_CASE("No startup window when startup is switched off locally or not allowed by the gateway", "[startup][assistant][mcp]") {
     DispatchRig rig;
+    SECTION("a remote HTTP caller") {
+        rig.http_peer = "198.51.100.20";
+        rig.call(true);
+    }
+    SECTION("an HTTP caller on loopback is at this desktop") {
+        rig.http_peer = "127.0.0.1";
+        rig.call(true);
+        CHECK(rig.assistant.prompter->asked_default == 1);
+        return;
+    }
     SECTION("switched off at the desktop") {
         rig.local_enabled = false;
         CHECK(text_of(rig.call(true)).find("SAP_AUTOSTART_DISABLED") != std::string::npos);
@@ -422,6 +450,12 @@ TEST_CASE("Missing SAP logon details of the local default are asked and the logi
         const auto result = rig.call(true);
         CHECK(rig.assistant.prompter->asked_credentials == 0);
         CHECK(text_of(result).find("CREDENTIALS_NOT_FOUND") != std::string::npos);
+    }
+    SECTION("a remote HTTP caller never opens a window on this desktop") {
+        rig.http_peer = "203.0.113.7";
+        const auto result = rig.call(true);
+        CHECK(rig.assistant.prompter->asked_credentials == 0);
+        CHECK(text_of(result).find(kSecret) == std::string::npos);
     }
     SECTION("headless: the error with the console command") {
         const auto result = rig.call(false);

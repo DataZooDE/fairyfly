@@ -145,6 +145,7 @@ TEST_CASE("scripting: the texts", "[scripting]") {
     r.hkcu[kUserScripting] = 0;
     const State s = inspect(r);
     const std::string q = offer_text(s, true);
+    CHECK(has(q, "every program that scripts SAP GUI"));   // the warnings go for other scripts too (crew review)
     CHECK(has(q, "Turn on SAP GUI Scripting for your Windows user and switch off the two warnings?"));
     CHECK(has(q, "sapgui/user_scripting"));
     CHECK(has(q, "Restart SAP Logon"));

@@ -45,7 +45,7 @@ struct LinkOptions {
     std::string qr_style = "auto";  ///< auto | blocks | ascii (see link_console.h)
     int pair_timeout_s = 300;
     // run
-    bool allow_write = false;     ///< no effect since approval model v2 (changes are possible, each approved); kept for old command lines
+    bool allow_write = false;     ///< no effect since approval model v2 (changes are possible; whether they ask follows "Allow changes in SAP"); kept for old command lines
     bool read_only = false;
     std::vector<std::string> families;
     std::string approve = "desktop";  ///< desktop (dialog) | no

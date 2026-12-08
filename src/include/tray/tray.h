@@ -191,10 +191,24 @@ public:
 };
 
 /// Small per-user settings of the trays (HKCU, contract::kSettingsKey).
+/// A setting as it was read: not there, its text, or there but unreadable (access denied, another value type, too
+/// long). The switches that are on when absent (allow_sap_startup) and the person's choice of "Allow changes in SAP"
+/// fail closed on Unreadable (crew review of the easy-start change).
+struct SettingRead {
+    enum class State { Absent, Value, Unreadable };
+    State state = State::Absent;
+    std::string value;
+};
+
 class TraySettings {
 public:
     virtual ~TraySettings() = default;
     virtual std::optional<std::string> get(const std::string& name) = 0;
+    /// get with the reason when there is no value; the default cannot tell Unreadable from Absent.
+    virtual SettingRead read(const std::string& name) {
+        const auto v = get(name);
+        return v ? SettingRead{SettingRead::State::Value, *v} : SettingRead{};
+    }
     virtual bool set(const std::string& name, const std::string& value) = 0;
 };
 

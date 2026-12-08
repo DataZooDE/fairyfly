@@ -200,6 +200,9 @@ private:
     std::shared_ptr<ScreenRefStore> screen_refs_ = std::make_shared<ScreenRefStore>();
     /// Owner mode: an HTTP call on an endpoint that is limited to exact SAP identities (--owner-identity).
     bool owner_mode(const CallContext& ctx) const { return ctx.http && !policy_.owner_sap_identities.empty(); }
+    /// The caller sits at this desktop: the cloud link (the person's own paired desktop), stdio, or an HTTP client
+    /// whose socket peer is loopback. Only such calls may open the desktop's windows (startup, SAP GUI Scripting).
+    static bool at_this_desktop(const CallContext& ctx);
     /// After a call of a token with a T-code allowlist: the transaction the session ended in. Outside the allowlist the
     /// token's screen tools are blocked until gui_transaction_start opens an allowed one; true then. Also keeps or
     /// clears the selection-input initial screen.

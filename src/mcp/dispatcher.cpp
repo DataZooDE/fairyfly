@@ -4,6 +4,7 @@
 #include "include/session_preparation.h"
 #include "include/startup_assistant.h"
 #include "include/credential_resolver.h"
+#include "include/auth/ip.h"
 #include "include/connection_launcher.h"
 #include <algorithm>
 #include <cmath>
@@ -316,6 +317,17 @@ std::vector<ToolDef> CommandDispatcher::list_tools_for(const Principal& principa
 
 std::optional<json> CommandDispatcher::on_call_deadline(const std::string& tool, long long elapsed_ms) {
     (void)tool;   // the watch knows the armed call
+    // A fairyfly window waits for the person at the desktop (a startup window, the SAP GUI Scripting offer, an
+    // approval): the call is not stuck in SAP, so never answer SAP_SERVER_NOT_RESPONDING / "do not repeat" then.
+    bool waiting = false;
+    try { waiting = hang_recovery_.approval_pending && hang_recovery_.approval_pending(); } catch (...) {}
+    if (waiting)
+        return json{{"code", "CALL_TIMEOUT"},
+                    {"message", "fairyfly is waiting for the person at the desktop to answer a fairyfly window; the call "
+                                "did not finish in time."},
+                    {"hint", "ask the person at the desktop to answer the fairyfly window (it closes by itself after 45 s), "
+                             "then read the screen and retry the call"},
+                    {"waiting_for_desktop", true}, {"elapsed_ms", elapsed_ms}};
     return blocked_call_watch_.on_deadline(tool, elapsed_ms);
 }
 
@@ -1632,14 +1644,23 @@ std::optional<ToolResult> CommandDispatcher::admit_live_session(const std::strin
     return std::nullopt;
 }
 
+bool CommandDispatcher::at_this_desktop(const CallContext& ctx) {
+    if (ctx.link_request || !ctx.http) return true;
+    try { return auth::ip_is_loopback(ctx.principal.remote_addr); } catch (...) { return false; }
+}
+
 Result CommandDispatcher::prepare_implicit_session(const CallContext& ctx, std::optional<audit::SapFacts>& ready_facts,
                                                     const std::string& expected_identity) {
     Result prepared = prepare_implicit_session_once(ctx, ready_facts, expected_identity);
     // Tray and link: what the startup is missing is asked at the desktop once, then the startup runs again
     // (include/startup_assistant.h). Never for a multi-owner endpoint (remote owners, redacted errors). The window only
     // ever concerns the LOCAL default connection: its name comes from the local setting, never from the request.
-    if (!startup_assistant_ || owner_mode(ctx)) return prepared;
-    for (int asked = 0; asked < 2 && prepared.status != Result::Status::Success && prepared.error.is_object(); ++asked) {
+    // Only for a caller at this desktop (the link, stdio, an HTTP client on loopback): a remote token holder must never
+    // put a window asking for the SAP password on the person's screen (crew review). At most one window per call, so
+    // a call never waits for two windows (the transport's deadline); the next call asks for what is still missing.
+    if (!startup_assistant_ || owner_mode(ctx) || !at_this_desktop(ctx)) return prepared;
+    constexpr int kWindowsPerCall = 1;
+    for (int asked = 0; asked < kWindowsPerCall && prepared.status != Result::Status::Success && prepared.error.is_object(); ++asked) {
         const std::string code = prepared.error.value("code", std::string());
         const bool connection_open = prepared.error.value("connection_open", false);
         startup::Resolution resolution;
@@ -1885,8 +1906,9 @@ std::optional<ToolResult> CommandDispatcher::admit_call(const std::string& name,
                             hint += suggestion.get<std::string>();
                         }
                 }
-                if (const auto extra = scripting_hint(scripting_check_, prepared.error); !extra.empty())
-                    hint += (hint.empty() ? "" : " ") + extra;
+                // the internal step's own hint (e.g. the SAP GUI Scripting offer, made once in shape_call): never asked twice
+                if (prepared.error.contains("hint") && prepared.error["hint"].is_string())
+                    hint += (hint.empty() ? "" : " ") + prepared.error["hint"].get<std::string>();
                 auto refused = fail(error_code,
                     prepared.error.value("message", "SAP session preparation failed."), hint);
                 // Keep the opened connection and recovery details, but never undo owner-boundary redaction.
@@ -2052,7 +2074,8 @@ ToolResult CommandDispatcher::shape_call(const std::string& name, Result& result
     }
     const std::string reattach_again_hint = kReattachAgainHint;
     if (result.status != Result::Status::Success) add_assistant_hint(result, policy_, principal.read_only);
-    if (result.status != Result::Status::Success) append_scripting_hint(result, scripting_check_);
+    // the SAP GUI Scripting offer opens a window on this desktop: only for a caller at this desktop
+    if (result.status != Result::Status::Success && at_this_desktop(ctx)) append_scripting_hint(result, scripting_check_);
     if (state.reattach_refused && result_error_code(result) == "INVALID_CONNECTION") result.error["hint"] = reattach_again_hint;
     if (name == "gui_element_fill" && result.status == Result::Status::Success && !state.args.contains("fields") &&
         result.data.is_object())

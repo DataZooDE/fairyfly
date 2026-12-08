@@ -134,12 +134,18 @@ TEST_CASE("config: read_only and allow_write together only warn; read_only wins"
     CHECK(options.read_only);
 }
 
-TEST_CASE("config: the generated template keeps write mode on", "[config][defaults]") {
+TEST_CASE("config: the generated template keeps write mode on; allow_write: false does not switch it off", "[config][defaults]") {
     const auto r = parse_yaml(config_template());
     REQUIRE(r.ok());
     mcp::ServeOptions options;
     apply_config(r.config, options);
     CHECK_FALSE(options.read_only);
+    // an old file's "allow_write: false" (the old template wrote it) has no effect: only read_only switches writes off
+    const auto old = parse_yaml("mode:\n  read_only: false\n  allow_write: false\n");
+    REQUIRE(old.ok());
+    mcp::ServeOptions from_old;
+    apply_config(old.config, from_old);
+    CHECK_FALSE(from_old.read_only);
 }
 
 TEST_CASE("config: unknown keys warn, secret-like keys and values are handled", "[config][secret]") {

@@ -159,8 +159,8 @@ struct ServeOptions {
     bool startup_tray_mode = false; ///< internal: use shared local startup checkbox instead of headless CLI opt-in
     bool read_only = false;   ///< --read-only / mode.read_only: the only switch that turns write mode off
     /// --allow-write / mode.allow_write: no effect since 2026.12 (write mode is the default); kept so old command
-    /// lines and mcp.yaml files keep working. read_only and FAIRYFLY_READ_ONLY=1 win.
-    bool allow_write = true;
+    /// lines and mcp.yaml files keep working (false, so `mcp config show` does not present it as active).
+    bool allow_write = false;
     std::optional<int> default_connection;
     std::string format = "markdown";
     std::size_t max_result_chars = 60000;

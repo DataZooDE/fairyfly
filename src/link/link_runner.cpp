@@ -58,7 +58,14 @@ namespace fairyfly::link {
 using json = nlohmann::json;
 
 std::shared_ptr<approval::Standing> saved_standing(std::shared_ptr<tray::TraySettings> settings, std::string name) {
-    return std::make_shared<approval::Standing>([settings, name] { return settings->get(name); },
+    // an unreadable value throws: Standing::read then counts it as off (asks), never as "not chosen"
+    return std::make_shared<approval::Standing>([settings, name]() -> std::optional<std::string> {
+                                                    const auto r = settings->read(name);
+                                                    if (r.state == tray::SettingRead::State::Unreadable)
+                                                        throw std::runtime_error("the setting " + name + " cannot be read");
+                                                    if (r.state == tray::SettingRead::State::Absent) return std::nullopt;
+                                                    return r.value;
+                                                },
                                                 [settings, name](const std::string& v) { return settings->set(name, v); });
 }
 

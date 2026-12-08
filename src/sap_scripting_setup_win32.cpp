@@ -13,6 +13,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include "include/link/desktop_approval.h"
 #include "include/packaging.h"
 #include "include/system/sap_gui_process.h"
 #include "include/text/utf8.h"
@@ -168,11 +169,21 @@ std::optional<std::string> hint_after_failure(const std::string& code, bool back
         const bool logon_running = code == "SAP_LOGON_NOT_RUNNING" && !system::probe_sap_gui(0).process_ids.empty();
         if (!failure_may_be_scripting(code, logon_running)) return std::nullopt;
         auto offer = process_offer();
-        const auto outcome = offer->offer(Offer::Trigger::CallFailed);
-        spdlog::info("SAP GUI Scripting after {}: {}", code, outcome_name(outcome));
-        const State s = offer->last_state();
-        const std::string hint = call_hint(s, outcome != Offer::Outcome::NotNeeded && outcome != Offer::Outcome::Skipped,
-                                           outcome == Offer::Outcome::Fixed);
+        Win32Registry registry;
+        const State s = inspect(registry);
+        if (!s.needs_fix()) return std::nullopt;
+        // the question runs beside the call: the call answers at once and never waits 45 s for it (crew review);
+        // AskingScope keeps SAP GUI from being restarted while the person is asked
+        std::thread([offer, code] {
+            try {
+                const link::approval::AskingScope asking;
+                const auto outcome = offer->offer(Offer::Trigger::CallFailed);
+                spdlog::info("SAP GUI Scripting after {}: {}", code, outcome_name(outcome));
+            } catch (const std::exception& e) {
+                spdlog::warn("SAP GUI Scripting: the offer after a failed call failed: {}", e.what());
+            }
+        }).detach();
+        const std::string hint = call_hint(s, /*offered=*/true, /*fixed=*/false);
         if (hint.empty()) return std::nullopt;
         return hint;
     } catch (const std::exception& e) {

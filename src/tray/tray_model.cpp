@@ -11,7 +11,7 @@ void append_sap_startup_menu(TrayMenuModel& menu, TraySettings* settings) {
     if (!settings) return;
     auto entry = item("Allow automatic SAP startup", TrayAction::ToggleSapStartup);
     entry.checkable = true;
-    entry.checked = startup::sap_startup_enabled(settings->get(kAllowSapStartupSetting));
+    entry.checked = startup::sap_startup_enabled(settings->read(kAllowSapStartupSetting));
     const auto permissions = std::find_if(menu.items.begin(), menu.items.end(), [](const MenuItem& candidate) {
         return candidate.action == TrayAction::LinkToggleWrites || candidate.action == TrayAction::ToggleReadOnly;
     });
@@ -26,7 +26,7 @@ void append_sap_startup_menu(TrayMenuModel& menu, TraySettings* settings) {
 
 bool toggle_sap_startup(TraySettings* settings, TrayHost* host, const std::string& title) {
     if (!settings) return false;
-    const bool enabled = startup::sap_startup_enabled(settings->get(kAllowSapStartupSetting));
+    const bool enabled = startup::sap_startup_enabled(settings->read(kAllowSapStartupSetting));
     if (!enabled && (!host || !host->confirm(title,
         "Allow Fairyfly to start your local default SAP connection when a task needs a session and sign in using locally stored credentials or SSO?\n\n"
         "This setting applies to both tray modes. Startup through the cloud link also needs your organisation's permission. "

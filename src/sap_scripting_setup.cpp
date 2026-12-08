@@ -119,6 +119,7 @@ std::string offer_text(const State& state, bool can_write) {
            ". fairyfly needs scripting to work with SAP GUI, and each warning stops it until somebody clicks it away.\n\n"
            "Yes changes these SAP GUI options for your Windows user only (no administrator rights needed):\n" +
            changes_list(state) +
+           "This applies to every program that scripts SAP GUI under your Windows user, not only to fairyfly.\n"
            "\nRestart SAP Logon afterwards so it picks up the change.\n\n" + server_note();
 }
 

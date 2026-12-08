@@ -9,9 +9,11 @@
 //     Manager, target fairyfly:<NAME>). The password goes nowhere else: it is never logged, never put into a Result,
 //     never sent to the assistant or the gateway. SSO logons never get here (no logon screen, no credentials needed).
 // What the AI can trigger: only these two windows, only for the LOCAL default connection (the name comes from the
-// local setting and SAP Logon, never from the request), one window at a time (a concurrent call waits for the open
-// one), and after an unanswered or declined window none of that kind for `cooldown`, so an assistant cannot flood
-// the desktop with windows. A window nobody answers closes after `answer_within` (as the approval window); the call
+// local setting and SAP Logon, never from the request), only for a caller at this desktop (link, stdio, loopback
+// HTTP), one window at a time (a concurrent call is told another window is open), at most one window per call, and
+// after an unanswered, declined or cancelled window none of that kind for `cooldown`, so an assistant cannot flood
+// the desktop with windows. The one-window rule and the cooldown are per process (the MCP tray and the link tray each
+// have their own). A window nobody answers closes after `answer_within` (as the approval window); the call
 // then returns its usual error code with a hint ("answer the window on the desktop, or run <CLI command>").
 // Portable: the windows are behind Prompter (Win32: startup_prompt_win32.cpp), the stores behind AssistantServices.
 #include <chrono>
@@ -99,7 +101,7 @@ public:
     Resolution ask_credentials(const std::string& connection, const std::function<bool()>& cancelled);
 
 private:
-    /// One window at a time: waits up to answer_within for an open one; false when it is still open then.
+    /// One window at a time, never waiting: not owned while another window is open (the caller answers busy).
     std::unique_lock<std::timed_mutex> take_turn();
     bool cooling(const std::string& key);
     void cool(const std::string& key);
