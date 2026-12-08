@@ -33,7 +33,11 @@ Easy start (owner decision 2026-12-08): starting with fairyfly needs no extra sw
   Manager). The startup then continues. The password is never logged, put into a result or sent to the assistant or
   the cloud; with SSO nothing is asked. Only the local default connection, one window at a time, closed after 45 s
   without an answer (the call keeps its error code and says "answer the window on the desktop, or run <command>"),
-  and after a declined or unanswered window none of that kind for 2 minutes. Never on a multi-owner HTTP endpoint.
+  one window per call (a concurrent call is told at once that another window is open), and after a declined,
+  unanswered or cancelled window none of that kind for 2 minutes (per process). Only for callers at this desktop
+  (the link, loopback HTTP), never for a remote HTTP token or a multi-owner endpoint. A transport deadline while a
+  fairyfly window is open answers `CALL_TIMEOUT` with "answer the fairyfly window", not `SAP_SERVER_NOT_RESPONDING`.
+  `allow_sap_startup` is on only when absent or "1"; an unreadable `link_allow_changes` counts as off (asks).
   `CREDENTIALS_*` errors name the credential in `error.connection`; the `CREDENTIALS_NOT_FOUND` suggestion now carries
   `--user <USER> --client <CLIENT>` (without them `credentials set` refuses).
 - **SAP GUI Scripting fix from the tray.** The link and MCP trays (at start, and when a call fails with `NO_SESSIONS`,

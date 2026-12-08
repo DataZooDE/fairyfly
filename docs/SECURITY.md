@@ -226,8 +226,10 @@ are in [SIGNING.md](SIGNING.md#updates).
 In the trays (MCP tray and cloud link), a missing default SAP system or missing SAP logon details are asked for in a
 fairyfly window the first time an automatic startup needs them ([MCP.md](MCP.md#on-demand-startup)). What an
 assistant can trigger is limited: only these two windows, only for the local default connection (the name comes from
-the local setting and SAP Logon, never from the request), one at a time, closed after 45 s, and after a declined or
-unanswered window none of that kind for 2 minutes. The password goes only into the Windows Credential Manager of the
+the local setting and SAP Logon, never from the request), only for callers at this desktop (the link, loopback HTTP;
+never a remote token), one at a time and one per call, closed after 45 s, and after a declined, unanswered or
+cancelled window none of that kind for 2 minutes (per tray process: the MCP tray and the link tray each count their
+own). The password goes only into the Windows Credential Manager of the
 Windows user (as `fairyfly credentials set`); it is never logged, put into a result or sent to the assistant or the
 cloud. Another program could imitate such a window: type SAP passwords only into a window you expected, and never
 into a chat.

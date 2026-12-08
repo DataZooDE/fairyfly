@@ -298,10 +298,13 @@ for the first time it is needed:
   `fairyfly credentials set NAME` does (Windows Credential Manager, `fairyfly:<NAME>`). The password is never logged,
   never put into a result and never sent to the assistant or the cloud. With SSO nothing is asked.
 - The windows only ever concern the local default connection; its name comes from the local setting and SAP Logon,
-  never from the request. They never appear for a multi-owner HTTP endpoint. One window at a time; a second call waits
-  for it. Nobody answers within 45 s (as the approval window): it closes and the call returns its usual error code with
-  a hint ("answer the window on the desktop, or run <command>"). After a declined or unanswered window, no window of
-  that kind appears for 2 minutes, so an assistant cannot flood the desktop.
+  never from the request. They appear only for callers at this desktop (the cloud link, an HTTP client on loopback),
+  never for a remote HTTP token or a multi-owner endpoint. One window at a time (a concurrent call is told at once that
+  another window is open) and at most one per call. Nobody answers within 45 s (as the approval window): it closes and
+  the call returns its usual error code with a hint ("answer the window on the desktop, or run <command>"). After a
+  declined, unanswered or cancelled window, no window of that kind appears for 2 minutes (per tray process), so an
+  assistant cannot flood the desktop. A transport deadline while a fairyfly window is open answers `CALL_TIMEOUT`
+  ("answer the fairyfly window"), never `SAP_SERVER_NOT_RESPONDING`.
 - `CREDENTIALS_*` errors name the credential in `error.connection`.
 
 The first request needing a session reuses a suitable logged-on session or prepares the configured default.
