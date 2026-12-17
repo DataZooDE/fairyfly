@@ -42,7 +42,7 @@ audit trail apply equally to scripts and agents.
 | COM layer | `src/com/`, `src/com_automation_engine*.cpp` | RAII wrappers around SAP GUI COM objects (application, connection, session, window, element), cached DISPIDs, actions. |
 | Screen reading | `src/screen_reader.cpp`, `src/bulk_screen_reader.cpp`, `src/object_tree.cpp`, `src/screen_element_collector.cpp`, `src/grid_analyzer.cpp`, `src/table_data_extractor.cpp`, `src/html_viewer_reader.cpp` | Turn a SAP window into structured data (see below). |
 | Formatters | `src/formatters/` | JSON, Markdown and TOON rendering of results. |
-| Safety | `src/read_only_guard.cpp`, `src/sensitive_data.cpp`, `src/action_status.cpp` | Refuse state-changing actions in read-only mode, redact secrets, judge status bar outcomes. |
+| Safety | `src/read_only_rules.cpp` (pure guard rules), `src/read_only_guard.cpp`, `src/sensitive_data.cpp`, `src/action_status.cpp` | Refuse state-changing actions in read-only mode, redact secrets, judge status bar outcomes. |
 | Sessions and logon | `src/connection_manager.cpp`, `src/connection_launcher.cpp`, `src/login_flow.cpp`, `src/credential_store.cpp` | Saved connections, SAP Logon launch, logon through scripting, Credential Manager access. |
 | MCP server | `src/mcp/` | Protocol, tool catalog, dispatcher, policy, HTTP endpoint, session routing. |
 | Authentication | `src/auth/` | Bearer tokens: creation, hashing, storage, scopes, IP rules, authorization. |

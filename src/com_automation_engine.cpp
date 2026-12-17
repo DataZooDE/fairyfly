@@ -5,6 +5,7 @@
 #include "include/object_tree_diag.h"
 #include "include/session_facts.h"
 #include "include/session_info.h"
+#include "include/table_data_extractor.h"
 #include "include/connection_launcher.h"
 #include "include/action_status.h"
 #include "include/field_fill_info.h"
@@ -1988,6 +1989,77 @@ nlohmann::json ComAutomationEngine::get_application_info() const
     }
 
     return info;
+}
+
+GuardContext ComAutomationEngine::read_guard_context() const
+{
+    GuardContext context;
+    context.mode = guard_mode();
+    if (context.mode == GuardMode::Legacy || !current_session_) return context;
+    try {
+        const auto info = read_session_info_fields(*current_session_, true);
+        context.language = guard_language_from_sap(info.value("language", std::string()));
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|language unreadable|error={}", e.what());
+    }
+    std::string title;
+    try {
+        if (auto main = current_session_->find_element_by_id(resolve_element_path(ElementId("wnd[0]")).path))
+            title = main->get_text();
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|title unreadable|error={}", e.what());
+    }
+    // A selection screen is a property of the dynpro: remembered per screen, so wnd[0]/usr (hundreds of labels
+    // on a classic list) is listed once per screen, and only until its first selection field.
+    std::string screen_key;
+    try {
+        IDispatchPtr info = current_session_->get_dispatch_property(L"Info");
+        if (info) {
+            SapGuiObject fields(info);
+            auto read = [&](const wchar_t* member) {
+                try { return fields.get_string_property(member); } catch (const std::exception&) { return std::string(); }
+            };
+            screen_key = selection_screen_key(read(L"SystemName"), read(L"Client"), read(L"Program"),
+                                              read(L"ScreenNumber"), title);
+        }
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|screen unreadable|error={}", e.what());
+    }
+    if (const auto known = selection_memory_.recall(screen_key)) {
+        context.selection_screen = *known;
+    } else {
+        bool selection = false;
+        bool listed = false;
+        try {
+            if (auto usr = current_session_->find_element_by_id(resolve_element_path(ElementId("wnd[0]/usr")).path)) {
+                for (const auto& child : enumerate_collection(usr->children(), 500)) {   // one IEnumVARIANT walk
+                    try {
+                        if (child && is_selection_id(child->get_id())) {
+                            selection = true;
+                            break;
+                        }
+                    } catch (const std::exception&) {}
+                }
+                listed = true;
+            }
+        } catch (const std::exception& e) {
+            spdlog::debug("read_guard_context|usr unreadable|error={}", e.what());
+        }
+        context.selection_screen = selection;
+        if (listed) selection_memory_.remember(screen_key, selection);   // an unreadable screen is asked again
+    }
+    context.display_screen = is_display_title(title, context.language);
+    context.title = title;
+    try {   // a popup on top: its title names the list export's own dialogs
+        if (const auto active = current_session_->get_active_window()) {
+            if (WindowId(active->get_id()).get_index() > 0) context.popup_title = active->get_title();
+        }
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|popup title unreadable|error={}", e.what());
+    }
+    spdlog::debug("read_guard_context|language={}|selection={}|display={}|title={}",
+                  static_cast<int>(context.language), context.selection_screen, context.display_screen, title);
+    return context;
 }
 
 WindowId ComAutomationEngine::get_active_window_id() const

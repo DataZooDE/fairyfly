@@ -433,3 +433,70 @@ TEST_CASE("Native startup adoption rejects a different attached session before w
     CHECK(rig.engine->count("launch_connection") == 0);
     CHECK(cli::ConnectionManager(rig.dir.path().string()).list_connections().empty());
 }
+
+// ---- the fail-closed read-only guard reads its context from the scripting session (2026-12-17) ---------------------
+
+TEST_CASE("command handler: F8 under --read-only runs only on a selection screen", "[handler][readonly]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    rig.handler->set_read_only(true);
+    scripting.guard.selection_screen = false;   // a list: F8 there may run anything
+    CHECK(code_of(rig.handler->handle_send_key("f8", "", 0)) == "READ_ONLY_REFUSED");
+    CHECK(scripting.calls.empty());
+    scripting.guard.selection_screen = true;    // a report selection screen: F8 runs the report
+    CHECK(rig.handler->handle_send_key("f8", "", 0).status == Result::Status::Success);
+    CHECK(scripting.calls == std::vector<std::string>{"send_key 8 "});
+}
+
+TEST_CASE("command handler: strict guard refuses F7, legacy mode still allows it", "[handler][readonly]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    rig.handler->set_read_only(true);
+    CHECK(code_of(rig.handler->handle_send_key("f7", "", 0)) == "READ_ONLY_REFUSED");
+    CHECK(scripting.calls.empty());
+    // --guard legacy sets the process-wide mode (the early key check reads it); the session's context follows it
+    const auto before = sap::guard_mode();
+    sap::set_guard_mode(sap::GuardMode::Legacy);
+    scripting.guard.mode = sap::GuardMode::Legacy;
+    const bool allowed = rig.handler->handle_send_key("f7", "", 0).status == Result::Status::Success;
+    sap::set_guard_mode(before);
+    CHECK(allowed);
+}
+
+TEST_CASE("command handler: menu select under --read-only judges the path in the logon language", "[handler][readonly]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    rig.handler->set_read_only(true);
+    scripting.guard.language = sap::GuardLanguage::German;
+
+    const Result change = rig.handler->handle_screen_menu("Tabelleneintrag/\xC3\x84ndern", "wnd[0]", 0);
+    CHECK(code_of(change) == "READ_ONLY_REFUSED");
+    CHECK(change.error.value("rule", std::string()).rfind("word:", 0) == 0);
+
+    const Result status = rig.handler->handle_screen_menu("System/Status", "wnd[0]", 0);
+    CHECK(code_of(status) == "READ_ONLY_REFUSED");
+    CHECK(status.error.value("rule", std::string()).rfind("unclassified:", 0) == 0);
+    CHECK(scripting.calls.empty());
+
+    CHECK(rig.handler->handle_screen_menu("Springen/Anzeigen", "wnd[0]", 0).status == Result::Status::Success);
+    CHECK(scripting.calls.size() == 1);
+    CHECK(scripting.calls[0].rfind("select_menu Springen/Anzeigen", 0) == 0);
+}
+
+TEST_CASE("command handler: an unknown logon language proves no menu word safe", "[handler][readonly]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    rig.handler->set_read_only(true);
+    scripting.guard.language = sap::GuardLanguage::Unknown;
+    CHECK(code_of(rig.handler->handle_screen_menu("Goto/Display", "wnd[0]", 0)) == "READ_ONLY_REFUSED");
+    scripting.guard.language = sap::GuardLanguage::English;
+    CHECK(rig.handler->handle_screen_menu("Goto/Display", "wnd[0]", 0).status == Result::Status::Success);
+}

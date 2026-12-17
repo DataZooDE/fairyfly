@@ -47,12 +47,17 @@ details, page through lists, take screenshots. Buttons, menu items and keys that
 create, change or cancel are refused with `READ_ONLY_REFUSED`, and the fill tool is hidden. Check boxes and radio
 buttons can still be clicked, which changes their selection on the screen but saves nothing.
 
-The guard recognises actions by element ids (for example the standard Save button), texts, tooltips and menu
-paths. Its word list is English: with another SAP logon language, buttons are still caught by their ids where SAP
-uses standard ids, but text-only rules may not match. Navigation keys such as Enter and F8, and transaction starts,
-stay allowed, and F8 executes reports. The guard is a strong guard rail, not a proof: a double-click or an
-application-specific button can trigger an action it cannot recognise. That is why SAP authorizations (and, if your
-Basis team chooses, server-side read-only scripting) remain the real boundary. Log the agent's SAP user on in English
+The guard fails closed (since 2026-12-17): a button, menu entry, toolbar button or key runs only when it is proven
+safe by a standard key or toolbar position, a safe ALV function code, a safe word in the session's logon language
+(English or German), or because the screen's title says it only displays. F8 and Execute run only on report selection
+screens. Commit words in English and German (Save, Sichern, Post, Buchen, Delete, Löschen, ...) and Save shortcuts in
+tooltips always refuse, whatever the logon language; in any other logon language no word proves an action safe, so
+only keys, toolbar positions and function codes run. Transaction starts stay allowed. The rules and the temporary
+`--guard legacy` escape hatch are in [CLI.md](CLI.md#read-only-guard).
+
+The guard is a strong guard rail, not a proof: a double-click on a hotspot, or a button whose safe-looking label
+hides a write, can trigger an action it cannot recognise. That is why SAP authorizations (and, if your Basis team
+chooses, server-side read-only scripting) remain the real boundary. Log the agent's SAP user on in English or German
 for the best guard coverage.
 
 Write mode (the default; `mcp --allow-write` is accepted and has no effect) lifts the guard, and the agent can then

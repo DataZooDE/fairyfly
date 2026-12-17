@@ -5,6 +5,7 @@
 // SAP GUI scripting (a test fake), so callers ask for the capability instead of downcasting to the COM engine.
 #include "audit_log.h"
 #include "core.h"
+#include "read_only_guard.h"
 #include "screen_snapshot.h"
 
 #include <cstdint>
@@ -33,6 +34,9 @@ public:
     virtual std::string peek_session_connection_description(const std::string& session_id) const noexcept = 0;
 
     virtual sap::ScreenSnapshot capture_screen_snapshot() const = 0;
+    /// What the read-only guard needs to know about the attached screen: logon language, selection screen,
+    /// display-only title, and the guard mode (read_only_guard.h). Never throws.
+    virtual sap::GuardContext read_guard_context() const = 0;
     virtual nlohmann::json detect_modal_dialog() const = 0;
     /// activate_tab: select the inactive tab page the element lives on (and restore the previous one afterwards).
     virtual Result read_field(const ElementId& element, bool activate_tab) = 0;

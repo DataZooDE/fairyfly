@@ -163,6 +163,7 @@ set(FAIRYFLY_LIB_SOURCES
     src/tab_guard.cpp
     src/server_clock.cpp
     src/read_only_guard.cpp
+    src/read_only_rules.cpp
     src/cli_entry.cpp
     src/audit_log.cpp
     src/build_version.cpp
@@ -247,6 +248,7 @@ set(FAIRYFLY_LIB_SOURCES
     src/console_prompt.cpp
     src/console_output.cpp
     src/commands/credentials_command.cpp
+    src/menu_label.cpp
     src/menu_navigation.cpp
     src/mcp/json_rpc.cpp
     src/mcp/transport.cpp
