@@ -88,6 +88,10 @@ token that allows selection input
 - "Show me the logon data and roles of user JDOE in SU01."
 - "Fill in the selection screen of report ZSALES for company code 1000 and give me the totals."
 
+The agent works with SAP GUI the way a person does: it walks trees by their texts ("Sales > Orders"), opens grid
+toolbar menus such as Export, notices a dropped connection or a popup in the way, and after the first read of a screen
+gets only what changed, which keeps long sessions small.
+
 The same operations are available as commands for scripts and scheduled jobs.
 
 ## Quick start
@@ -163,7 +167,7 @@ fairyfly operates a real SAP system, so control is built in at every level:
 | Control | What it means |
 |---|---|
 | **SAP authorizations** | The agent can never do more than the logged-on SAP user is allowed to do. |
-| **Read-only guard** | Write mode is the default since 2026.12: an agent can change SAP data the SAP user may change. Switch the guard on with `--read-only`, `mode.read_only: true` in mcp.yaml, the MCP tray's "Read-only mode" or `FAIRYFLY_READ_ONLY=1` (a hard cap). With the guard on, navigation and reading work; buttons, menus and keys for saving, deleting, posting and similar actions are refused, and typing is off. The guard recognises actions by ids and (English) texts, so it is a strong guard rail, not a guarantee. Over the cloud link, changes run without asking only when the organisation chose "changes without asking" at sign-up or the person ticked "Allow changes in SAP" in the link tray; the person can untick it to approve every change at the desktop, and an organisation administrator can require asking. |
+| **Read-only guard** | Write mode is the default since 2026.12: an agent can change SAP data the SAP user may change. Switch the guard on with `--read-only`, `mode.read_only: true` in mcp.yaml, the MCP tray's "Read-only mode" or `FAIRYFLY_READ_ONLY=1` (a hard cap). With the guard on, navigation and reading work; buttons, menus and keys for saving, deleting, posting and similar actions are refused, and typing is off. The guard fails closed: an action runs only when a safe key, toolbar position, function code or word of the logon language (English, German) proves it safe, and commit words in both languages always refuse. It is a strong guard rail, not a guarantee. Over the cloud link, changes run without asking only when the organisation chose "changes without asking" at sign-up or the person ticked "Allow changes in SAP" in the link tray; the person can untick it to approve every change at the desktop, and an organisation administrator can require asking. |
 | **No passwords through the agent** | SAP logon uses credentials stored in the Windows Credential Manager. The logon tools take a credential name, never a password, and passwords never appear in results, logs or the audit trail. |
 | **Audit trail** | On by default: every command and tool call is recorded locally (which tool, SAP system, user, transaction, result). Screen contents and entered values are never recorded. |
 | **Sensitive values redacted** | Passwords, password hashes and similar fields are masked in the structured screen data fairyfly returns. Screenshots are images and are not redacted. |

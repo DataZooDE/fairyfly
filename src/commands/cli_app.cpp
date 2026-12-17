@@ -79,6 +79,11 @@ void add_global_options(CLI::App& app, GlobalOptions& global_opts) {
                  "On-demand SAP startup and login with the local default connection is on by default; --no-sap-startup "
                  "switches it off for this run (tray modes use their checkbox)")
         ->group(kGlobalGroup);
+    app.add_option("--guard", global_opts.guard,
+                   "Read-only guard: strict (default, refuses what it cannot prove safe) or legacy (the deny list "
+                   "before 2026-12-17, temporary); also FAIRYFLY_GUARD")
+        ->check(CLI::IsMember({"strict", "legacy"}, CLI::ignore_case))
+        ->group(kGlobalGroup);
     app.add_flag("--no-audit", global_opts.no_audit,
                  "Do not write the audit trail for this run; also FAIRYFLY_AUDIT=0")->group(kGlobalGroup);
     app.add_flag("--audit-required", global_opts.audit_required,

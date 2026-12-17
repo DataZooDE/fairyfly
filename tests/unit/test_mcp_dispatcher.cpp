@@ -2279,3 +2279,91 @@ TEST_CASE("Dispatcher: SAP Logon is looked up once per call and per gui_batch, a
     INFO(text_of(batch));
     CHECK(order == std::vector<std::string>{"lookup", "call", "call", "released"});
 }
+
+// ---- gui_screen_read changes_only (2026-12-17) -----------------------------------------------------------------------
+
+namespace {
+/// A screen read of six fields; F0 holds `first`.
+Result six_field_read(const std::string& first, const std::string& title = "Change Sales Order: Overview",
+                      const std::string& user = "ALICE") {
+    json elements = json::array();
+    for (int i = 0; i < 6; ++i)
+        elements.push_back({{"id", "wnd[0]/usr/txtF" + std::to_string(i)}, {"type", "GuiTextField"},
+                            {"text", i == 0 ? first : "x"}, {"changeable", true}});
+    return Result::ok({{"screen_id", "/app/con[0]/ses[0]/wnd[0]"}, {"title", title}, {"transaction", "VA02"},
+                       {"system", "A4H"}, {"client", "001"}, {"user", user},
+                       {"connection_id", 1}, {"elements", elements}, {"hierarchy", {{"form_fields", elements}}}});
+}
+}  // namespace
+
+TEST_CASE("MCP gui_screen_read answers only the changes of a screen the caller read before", "[mcp][screen_diff]") {
+    Fixture f;
+    std::string value = "v0";
+    std::string title = "Change Sales Order: Overview";
+    std::string user = "ALICE";
+    f.handler = [&](const Argv& argv) {
+        if (argv.size() > 1 && argv[0] == "screen" && argv[1] == "read") return six_field_read(value, title, user);
+        return Result::ok(json::object());
+    };
+    Policy write; write.read_only = false; write.allow_write = true;   // the fill section writes
+    auto d = f.make(write);
+    const json args = {{"format", "json"}, {"connection", 1}};
+    const auto first = d.call_tool("gui_screen_read", args, ctx_with_id());
+    REQUIRE_FALSE(first.is_error);
+    CHECK(text_of(first).find("changes_only") == std::string::npos);   // the first read is whole
+    CHECK(text_of(first).find("txtF5") != std::string::npos);
+
+    value = "v1";
+    SECTION("the same screen again: only the change, marked as set by SAP") {
+        const auto second = d.call_tool("gui_screen_read", args, ctx_with_id());
+        REQUIRE_FALSE(second.is_error);
+        const std::string text = text_of(second);
+        INFO(text);
+        CHECK(text.find("changes_only") != std::string::npos);
+        CHECK(text.find("txtF0") != std::string::npos);
+        CHECK(text.find("txtF5") == std::string::npos);
+        CHECK(text.find("set_by_sap") != std::string::npos);
+    }
+    SECTION("changes_only=false answers the whole screen") {
+        json whole = args;
+        whole["changes_only"] = false;
+        const auto second = d.call_tool("gui_screen_read", whole, ctx_with_id());
+        REQUIRE_FALSE(second.is_error);
+        CHECK(text_of(second).find("changes_only") == std::string::npos);
+        CHECK(text_of(second).find("txtF5") != std::string::npos);
+    }
+    SECTION("another screen is answered whole") {
+        title = "Change Sales Order: Item Data";
+        const auto second = d.call_tool("gui_screen_read", args, ctx_with_id());
+        CHECK(text_of(second).find("changes_only") == std::string::npos);
+    }
+    SECTION("the connection id now holds another logon: whole") {
+        user = "BOB";
+        const auto second = d.call_tool("gui_screen_read", args, ctx_with_id());
+        CHECK(text_of(second).find("changes_only") == std::string::npos);
+    }
+    SECTION("another principal gets the whole screen") {
+        auto other = ctx_with_id();
+        other.principal.id = "someone-else";
+        const auto second = d.call_tool("gui_screen_read", args, other);
+        CHECK(text_of(second).find("changes_only") == std::string::npos);
+    }
+    SECTION("a value the caller filled is not marked set_by_sap") {
+        REQUIRE_FALSE(d.call_tool("gui_element_fill", {{"element", "wnd[0]/usr/txtF0"}, {"value", "v1"}, {"connection", 1}},
+                                  ctx_with_id()).is_error);
+        const auto second = d.call_tool("gui_screen_read", args, ctx_with_id());
+        INFO(text_of(second));
+        CHECK(text_of(second).find("changes_only") != std::string::npos);
+        CHECK(text_of(second).find("set_by_sap") == std::string::npos);
+    }
+    SECTION("markdown names the change in one line") {
+        json markdown = args;
+        markdown["format"] = "markdown";
+        d.call_tool("gui_screen_read", markdown, ctx_with_id());   // the first read with these options
+        value = "v2";
+        const auto second = d.call_tool("gui_screen_read", markdown, ctx_with_id());
+        INFO(text_of(second));
+        CHECK(text_of(second).find("# Screen changes") != std::string::npos);
+        CHECK(text_of(second).find("\"v1\" -> \"v2\"") != std::string::npos);
+    }
+}

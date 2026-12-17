@@ -1,4 +1,5 @@
 #pragma once
+#include "include/screen_diff.h"
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -177,6 +178,8 @@ public:
     void set_routing_state(std::shared_ptr<SessionRoutingState> routing) { routing_state_ = std::move(routing); }
     void set_session_policy_state(std::shared_ptr<SessionPolicyState> state) { session_policy_state_ = std::move(state); }
     void set_screen_ref_store(std::shared_ptr<ScreenRefStore> store) { if (store) screen_refs_ = std::move(store); }
+    /// gui_screen_read changes_only: the callers' last reads, shared by the dispatchers of one server.
+    void set_screen_read_cache(std::shared_ptr<sap::ScreenReadCache> cache) { if (cache) screen_reads_ = std::move(cache); }
     /// Reports a step (facts_pre, invoke, facts_post) that took longer than the slow-step threshold (default 2000 ms). The
     /// default logs one spdlog warning; tests replace it.
     using SlowStepReporter = std::function<void(const std::string& step, const std::string& tool,
@@ -198,6 +201,7 @@ public:
 
 private:
     std::shared_ptr<ScreenRefStore> screen_refs_ = std::make_shared<ScreenRefStore>();
+    std::shared_ptr<sap::ScreenReadCache> screen_reads_ = std::make_shared<sap::ScreenReadCache>();
     /// Owner mode: an HTTP call on an endpoint that is limited to exact SAP identities (--owner-identity).
     bool owner_mode(const CallContext& ctx) const { return ctx.http && !policy_.owner_sap_identities.empty(); }
     /// The caller sits at this desktop: the cloud link (the person's own paired desktop), stdio, or an HTTP client
@@ -227,6 +231,7 @@ private:
                                const std::function<Result()>& retry);
     // execute_call's shaping steps (dispatcher.cpp)
     void hint_single_fills(Result& result);
+    void remember_screen_read(Result& result, const std::string& name, const json& args, const Principal& principal);
     void attach_screen_guard(ToolResult& shaped, const McpCallRecord& record, const audit::SapFacts& owner_pre_facts);
     static void mark_tcode_left(ToolResult& shaped);
     void remember_sticky_connection(ToolResult& shaped, const Result& result, McpCallRecord& record, const CallContext& ctx);

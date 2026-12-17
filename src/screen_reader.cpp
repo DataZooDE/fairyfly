@@ -6,6 +6,8 @@
 #include "include/string_utils.h"
 #include "include/config/environment.h"
 #include "include/screen_reader.h"
+#include "include/gui_rules.h"
+#include "include/tree_navigation.h"
 #include "include/session_info.h"
 #include "include/action_status.h"
 #include "include/field_fill_info.h"
@@ -376,6 +378,33 @@ json ScreenReader::tree_node_json(ComGuiElement& tree, const std::string& elem_i
     return node;
 }
 
+namespace {
+/// GetAllNodeKeys also answers nodes loaded once and folded away since: mark those inside a collapsed folder
+/// "hidden" (tree_navigation.h hidden_tree_keys), asking IsFolderExpanded once per folder.
+void mark_hidden_tree_nodes(ComGuiElement& tree, json& nodes) {
+    std::vector<std::pair<std::string, std::string>> key_paths;
+    bool nested = false;
+    for (const auto& node : nodes) {
+        if (!node.is_object() || node.contains("error")) continue;
+        const std::string path = node.value("path", "");
+        nested = nested || path.find('\\') != std::string::npos;
+        key_paths.emplace_back(node.value("key", ""), path);
+    }
+    if (!nested) return;
+    try {
+        const auto hidden = hidden_tree_keys(key_paths, [&](const std::string& key) {
+            return as_tree(tree).is_folder_expanded(key).value_or(true);   // unknown: shown
+        });
+        if (hidden.empty()) return;
+        const std::set<std::string> hidden_set(hidden.begin(), hidden.end());
+        for (auto& node : nodes)
+            if (node.is_object() && hidden_set.count(node.value("key", ""))) node["hidden"] = true;
+    } catch (const std::exception& e) {
+        spdlog::debug("mark_hidden_tree_nodes|failed|error={}", e.what());
+    }
+}
+} // namespace
+
 json ScreenReader::extract_tree_data_immediately(ComGuiElementPtr element, const std::string& elem_id) {
     json tree_element;
     tree_element["id"] = elem_id;
@@ -460,6 +489,7 @@ json ScreenReader::extract_tree_data_immediately(ComGuiElementPtr element, const
                         elem_id, failed_nodes, node_keys.size());
         }
 
+        mark_hidden_tree_nodes(*element, nodes_array);
         tree_element["tree_nodes"] = nodes_array;
         tree_element["node_count"] = nodes_array.size();
 
@@ -521,6 +551,7 @@ json ScreenReader::extract_grid_data_immediately(ComGuiElementPtr element, const
             table_json["visible_row_count"] = grid_data.visible_row_count;
             redact_sensitive_header_rows(table_json);
             annotate_row_window(table_json, grid_data.row_offset, grid_data.empty_rows_trimmed);
+            if (grid_data.grid_held) table_json["grid_held"] = true;
             if (type != "GuiTableControl") {
                 const auto viewport = extract_grid_viewport_metadata(element);
                 table_json.update(viewport);
@@ -1716,6 +1747,114 @@ bool ScreenReader::read_elements_bulk(const std::string& root_id, bool is_window
     }
 }
 
+namespace {
+void collect_element_ids(const json& node, std::vector<std::string>& out) {
+    if (node.is_object()) {
+        if (node.contains("id") && node["id"].is_string()) out.push_back(node["id"].get<std::string>());
+        for (const auto& [key, value] : node.items())
+            if (value.is_structured()) collect_element_ids(value, out);
+    } else if (node.is_array()) {
+        for (const auto& value : node) collect_element_ids(value, out);
+    }
+}
+
+// wnd[0]/usr's Children.Count: one read (listing the ids would read Id and Type of every child, hundreds of label
+// cells on a classic list). -1 when it cannot be read, which never matches a remembered screen.
+int usr_child_count(const ComGuiSession& session, const std::string& main_id) {
+    try {
+        if (auto usr = session.find_element_by_id(main_id + "/usr")) return usr->get_child_count();
+    } catch (const std::exception&) {}
+    return -1;
+}
+
+// "/app/con[0]/ses[0]/wnd[1]" -> "/app/con[0]/ses[0]/wnd[0]"
+std::string main_window_of(const std::string& window_id) {
+    const size_t at = window_id.rfind("wnd[");
+    return at == std::string::npos ? std::string("wnd[0]") : window_id.substr(0, at) + "wnd[0]";
+}
+} // namespace
+
+void ScreenReader::add_hidden_toolbar_buttons(nlohmann::json& data, const std::string& window_id) const {
+    if (!session_) return;
+    try {
+        std::vector<std::string> listed;
+        if (data.contains("elements")) collect_element_ids(data["elements"], listed);
+        std::vector<std::string> toolbars = toolbars_with_more_button(listed);
+        if (toolbars.empty()) {
+            for (const char* bar : {"/tbar[0]", "/tbar[1]"}) {
+                try {
+                    if (session_->find_element_by_id(window_id + bar + "/btnvhmore")) toolbars.push_back(window_id + bar);
+                } catch (const std::exception&) {}
+            }
+        }
+        if (toolbars.empty()) return;
+        json hidden = json::array();
+        for (const auto& toolbar : toolbars) {
+            std::vector<std::string> probed;
+            std::map<std::string, ComGuiElementPtr> found;
+            for (int n = 0; n < 100; ++n) {
+                const std::string id = toolbar + "/btn[" + std::to_string(n) + "]";
+                try {
+                    if (auto button = session_->find_element_by_id(id)) {
+                        probed.push_back(id);
+                        found[id] = button;
+                    }
+                } catch (const std::exception&) {}
+            }
+            for (const auto& id : hidden_toolbar_buttons(listed, probed)) {
+                json entry = {{"id", id}, {"type", "GuiButton"}, {"behind_more", true}};
+                const auto& button = found[id];
+                try { entry["text"] = button->get_text(); } catch (const std::exception&) {}
+                try { entry["tooltip"] = button->get_tooltip(); } catch (const std::exception&) {}
+                try { entry["changeable"] = button->is_changeable(); } catch (const std::exception&) {}
+                hidden.push_back(std::move(entry));
+            }
+        }
+        if (!hidden.empty()) data["hidden_toolbar_buttons"] = std::move(hidden);
+    } catch (const std::exception& e) {
+        spdlog::debug("add_hidden_toolbar_buttons|failed|error={}", e.what());
+    }
+}
+
+void ScreenReader::add_main_screen(nlohmann::json& data, const std::string& window_id) const {
+    if (!session_) return;
+    try {
+        const std::string session_id = session_->get_id();
+        const int index = WindowId(window_id).get_index();
+        const std::string main_id = main_window_of(window_id);
+        const std::string transaction = data.value("transaction", std::string());
+        if (index <= 0) {
+            MainScreenFacts facts;
+            facts.transaction = transaction;
+            facts.program = session_->get_program();
+            facts.screen_number = session_->get_screen_number();
+            facts.title = data.value("title", std::string());
+            facts.usr_child_count = usr_child_count(*session_, main_id);
+            data["program"] = facts.program;              // the screen's identity, also for screen diffs
+            data["screen_number"] = facts.screen_number;
+            MainScreenMemory::instance().remember(session_id, std::move(facts));
+            return;
+        }
+        try {   // the popup's own dynpro
+            data["program"] = session_->get_program();
+            data["screen_number"] = session_->get_screen_number();
+        } catch (const std::exception&) {}
+        std::string main_title;
+        try {
+            if (auto main = session_->find_element_by_id(main_id)) main_title = main->get_text();
+        } catch (const std::exception&) {}
+        const auto remembered = MainScreenMemory::instance().recall(session_id, transaction, main_title,
+                                                                    usr_child_count(*session_, main_id));
+        if (!remembered) return;
+        data["main_screen"] = {{"transaction", remembered->transaction},
+                               {"program", remembered->program},
+                               {"screen_number", remembered->screen_number},
+                               {"title", remembered->title}};
+    } catch (const std::exception& e) {
+        spdlog::debug("add_main_screen|failed|error={}", e.what());
+    }
+}
+
 Result ScreenReader::read(bool include_structure, bool skip_trees, int max_rows) {
     const Stopwatch timer;
     Result result;
@@ -1743,6 +1882,7 @@ Result ScreenReader::read(bool include_structure, bool skip_trees, int max_rows)
         result.data.update(screen_header_info(*session_));  // system, client, user, transaction
         attach_status_bar(result, read_action_status(session_, window->get_id()));
         result.data["child_count"] = window->get_child_count();
+        add_main_screen(result.data, window->get_id());
 
         const TreeReaderMode mode = effective_tree_reader_mode();
         std::string bulk_reason;
@@ -1800,6 +1940,7 @@ Result ScreenReader::read(bool include_structure, bool skip_trees, int max_rows)
                 result.data["trees"] = trees;
                 spdlog::info("Extracted {} tree elements to dedicated trees field", trees.size());
             }
+            add_hidden_toolbar_buttons(result.data, window->get_id());
         }
 
         if (!include_structure) bulk_reason = "include_structure_false";
@@ -2248,6 +2389,7 @@ Result ScreenReader::read_tab(const std::string& only_tab, bool skip_trees, int 
         result.data.update(screen_header_info(*session_));  // system, client, user, transaction
         attach_status_bar(result, read_action_status(session_, window_id));
         result.data["child_count"] = window->get_child_count();
+        add_main_screen(result.data, window_id);
 
         metadata_ = ElementMetadataExtractor({skip_trees});
         if (skip_trees) spdlog::info("Tree extraction disabled (--skip-trees)");
@@ -2340,6 +2482,7 @@ Result ScreenReader::read_tab(const std::string& only_tab, bool skip_trees, int 
             }
         }
         if (!trees.empty()) result.data["trees"] = trees;
+        add_hidden_toolbar_buttons(result.data, window_id);
         result.data["tabs_content"] = tabs_content;
         result.data["tabs_expanded"] = true;
         result.data["expanded_tab_count"] = tabs_content.size();

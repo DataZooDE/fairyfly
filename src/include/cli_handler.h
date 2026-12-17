@@ -1,4 +1,5 @@
 #pragma once
+#include "include/read_only_guard.h"
 
 #include "core.h"
 #include "command_table.h"
@@ -140,9 +141,26 @@ private:
     /// `@active...` with the active window's id in front; any other path unchanged.
     std::string expand_active(const std::string& path) const;
     void describe_element(const std::string& element_id, std::string& type, std::string& text, std::string& tooltip);
+    /// The element's SAP type ("" when there is no session, no element or no scripting engine).
+    std::string element_type_of(const std::string& element_id);
 
     /// In read-only mode: READ_ONLY_REFUSED result when the element's action changes SAP state.
     std::optional<Result> guard_element(const std::string& element_id);
+    /// The read-only guard's view of the current screen (language, selection screen, display screen); the
+    /// default context (only the mode) when no COM session is attached.
+    sap::GuardContext guard_context();
+    /// "A > B > C" in the tree `element_id`: the node key (data.node_key, walked_keys), opening folders on the way;
+    /// TREE_PATH_NOT_FOUND / TREE_PATH_AMBIGUOUS with the candidates of the failing segment.
+    Result resolve_tree_path_key(const std::string& element_id, const std::string& tree_path);
+    /// A grid toolbar menu button: PressToolbarContextButton, then the entry matching `wanted` (exact, prefix,
+    /// contains; MENU_ITEM_NOT_FOUND / MENU_ITEM_AMBIGUOUS with the candidates). Under read-only the resolved entry
+    /// is judged by the guard's menu rule.
+    Result press_toolbar_menu(const std::string& toolbar_path, const std::string& button_id, const std::string& wanted);
+    /// A GuiTableControl row: scroll it into view (VerticalScrollbar.Position) and set GetAbsoluteRow(n).Selected.
+    Result select_table_control_row(const std::string& element_id, int row);
+    /// Native SAP GUI dialogs that block the session and (popup_check) a target below an open modal popup: the
+    /// error to return instead of acting (SapGuiScripting::check_action_preconditions), or nullopt.
+    std::optional<Result> action_preconditions(const std::string& target, bool popup_check = true);
 
     /// Resolve and validate connection before command execution
     /// \param explicit_conn_id Optional connection ID from --connection flag
@@ -291,7 +309,8 @@ public:
                         bool wait_for_window = false, int timeout_ms = 5000,
                         const std::string& node_key = "", const std::string& tree_action = "doubleclick",
                         const std::string& menu_item = "", std::optional<int> row = std::nullopt,
-                        const std::string& column = "", bool doubleclick = false);
+                        const std::string& column = "", bool doubleclick = false,
+                        const std::string& tree_path = "");
     Result handle_fill(const std::string& element_id, const std::string& value,
                        std::optional<int> connection_id, std::optional<int> row = std::nullopt,
                        const std::string& column = "", bool checkbox = false, bool commit = false,
