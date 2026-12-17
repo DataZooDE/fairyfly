@@ -7,6 +7,16 @@
   `--read-only` (or `FAIRYFLY_READ_ONLY=1`)" instead of "without --allow-write" (gateway #406). Only the standalone
   `ffy-link` next to a local MCP server answers it; the desktop's own link applies read-only per call.
 
+### Trees by path, grid toolbar menus, table control rows
+
+- `element click --tree-path "A > B > C"` (MCP `gui_element_click` `tree_path`) finds a tree node by its texts and
+  opens the folders on the way; ambiguous or missing segments return the candidates.
+- A tree double-click that changes nothing is retried on the node's item (`DoubleClickItem`, `ClickLink` for links).
+- Tree nodes inside collapsed folders are marked `hidden` in `screen read` and left out of the markdown.
+- Grid toolbar menu buttons: `--menu-item` on `.../shell/btn_<ID>` opens the dropdown and selects the entry.
+- Table controls: `--row N` selects the absolute row, scrolling it into view.
+- Grid reads report `grid_held` when the grid does not scroll to the requested rows.
+
 ### Blocked sessions, popups and hidden buttons
 
 - Actions refuse with `SAP_CONNECTION_BROKEN` when SAP GUI shows its native "Connection to partner ... broken" box

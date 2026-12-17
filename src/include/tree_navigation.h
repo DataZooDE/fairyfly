@@ -1,6 +1,6 @@
 #pragma once
 // Pure decisions for trees, grid toolbar menus and table controls (no COM): path matching in a tree, which nodes
-// are shown, the tree viewport, whether an action changed anything, grid scrolling that does not move, and the
+// are shown, whether an action changed anything, grid scrolling that does not move, and the
 // rows of a table control. The COM code (src/com/tree_view.cpp, src/cli_handler.cpp) only gathers the facts.
 
 #include <functional>
@@ -62,7 +62,7 @@ struct TreePathResult {
 TreePathResult resolve_tree_path(TreeSource& tree, const std::vector<std::string>& segments);
 
 // ---------------------------------------------------------------------------------------------------------------
-// Shown nodes and the viewport
+// Shown nodes
 // ---------------------------------------------------------------------------------------------------------------
 
 /// The nodes a person sees: those whose ancestors are all expanded, in the given order. parent_of("top") is "".
@@ -70,15 +70,13 @@ std::vector<std::string> visible_tree_nodes(const std::vector<std::string>& keys
                                             const std::function<std::string(const std::string&)>& parent_of,
                                             const std::function<bool(const std::string&)>& expanded);
 
-struct TreeViewport {
-    int first = 0;   ///< index into the visible nodes of the top node shown
-    int count = 0;   ///< how many fit (at least 1 when there are nodes)
-};
+/// The keys of nodes inside a collapsed folder, from (key, GetNodePathByKey path) pairs in tree order; `expanded`
+/// is asked once per folder. A parent path that is not among the pairs counts as a top node.
+std::vector<std::string> hidden_tree_keys(const std::vector<std::pair<std::string, std::string>>& key_paths,
+                                          const std::function<bool(const std::string&)>& expanded);
 
-/// The visible nodes in the tree's window: from TopNode, as many as Height / node height. An unknown top node is
-/// the first; a node height <= 0 shows all.
-TreeViewport tree_viewport(const std::vector<std::string>& visible, const std::string& top_key, int height_px,
-                           int node_height_px);
+/// The parent of a node path as GetNodePathByKey answers it ("1\\2\\3" -> "1\\2"); "" for a top node.
+std::string parent_node_path(const std::string& path);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Did an action change anything?
