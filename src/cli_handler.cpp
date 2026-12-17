@@ -93,6 +93,13 @@ void CommandHandler::describe_element(const std::string& element_id, std::string
     }
 }
 
+std::optional<Result> CommandHandler::action_preconditions(const std::string& target, bool popup_check)
+{
+    const auto* scripting = engine_->scripting();
+    if (!scripting) return std::nullopt;
+    return scripting->check_action_preconditions(target, popup_check);
+}
+
 sap::GuardContext CommandHandler::guard_context()
 {
     if (const auto* scripting = engine_->scripting()) return scripting->read_guard_context();
@@ -1251,6 +1258,7 @@ Result CommandHandler::handle_transaction(const std::string& tcode, std::optiona
     if (conn_result.status != ResultT<Connection>::Status::Success) {
         return result_from_error(conn_result);
     }
+    if (auto blocked = action_preconditions("", false)) return *blocked;
 
     spdlog::info("Executing transaction: {} on connection {}", tcode, conn_result.value.id);
 
@@ -1418,6 +1426,7 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
     if (conn_result.status != ResultT<Connection>::Status::Success) {
         return result_from_error(conn_result);
     }
+    if (auto blocked = action_preconditions(element_id)) return *blocked;
 
     ElementId elem(element_id);
     if (!elem.is_valid()) {
@@ -1539,6 +1548,7 @@ Result CommandHandler::handle_press_f4(const std::string& element_id, std::optio
     if (conn_result.status != ResultT<Connection>::Status::Success) {
         return result_from_error(conn_result);
     }
+    if (auto blocked = action_preconditions(element_id)) return *blocked;
 
     ElementId elem(element_id);
     if (!elem.is_valid()) {
@@ -1576,6 +1586,7 @@ Result CommandHandler::handle_fill(const std::string& element_id, const std::str
     if (conn_result.status != ResultT<Connection>::Status::Success) {
         return result_from_error(conn_result);
     }
+    if (auto blocked = action_preconditions(element_id)) return *blocked;
 
     ElementId elem(element_id);
     if (!elem.is_valid()) {

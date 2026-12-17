@@ -420,6 +420,9 @@ Cancellation after session selection reports the saved connection so the client 
 | `SAP_GUI_NOT_RESPONDING` (cloud link) | SAP GUI has not answered the running call (`running_tool`, `connection`, `elapsed_ms`, `started`), usually a dialog waiting for input, possibly hidden. `gui_doctor` and `gui_session_list` answer with it instead of waiting; answer or close the SAP dialog, or end the SAP session. See [LINK.md](LINK.md#what-runs-where). |
 | LOGON_NOT_COMPLETED with `multiple_logon_dialog` | The user is already logged on. Retry with `multiple_logon=keep` (or `terminate`); `end` needs write mode. |
 | READ_ONLY_REFUSED | Expected in read-only mode. The person at the desktop switched it on (`--read-only`, `mode.read_only`, the tray's "Read-only mode" or `FAIRYFLY_READ_ONLY=1`); only they switch it off, if they want that. |
+| SAP_CONNECTION_BROKEN | SAP GUI's "Connection to partner ... broken" box is open: nothing reaches SAP. The person closes it on the desktop and logs on again; do not retry before. |
+| SAP_GUI_DIALOG_BLOCKING | A native SAP GUI dialog waits for an answer on the person's desktop (`error.dialog` has its title and text). |
+| POPUP_OPEN | The action targeted a window below an open modal popup (SAP would ignore it). Read the screen, answer or close the popup, or address `@active/...`. |
 | RATE_LIMITED | More than 120 calls a minute; combine steps with `gui_batch` or raise `--max-calls-per-minute`. |
 | BATCH_NOT_READ_ONLY | A `gui_batch_read` item is not one of its read-only tools; nothing ran. Use `gui_batch` for that step. |
 

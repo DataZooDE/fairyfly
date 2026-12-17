@@ -204,6 +204,7 @@ public:
     /// wnd[0] is a selection screen and whether its title says it only displays. Never throws; parts that cannot
     /// be read keep their default (which proves nothing safe). Legacy mode reads nothing.
     GuardContext read_guard_context() const override;
+    std::optional<Result> check_action_preconditions(const std::string& target, bool popup_check) const override;
 
 };
 

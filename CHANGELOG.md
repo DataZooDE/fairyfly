@@ -7,6 +7,16 @@
   `--read-only` (or `FAIRYFLY_READ_ONLY=1`)" instead of "without --allow-write" (gateway #406). Only the standalone
   `ffy-link` next to a local MCP server answers it; the desktop's own link applies read-only per call.
 
+### Blocked sessions, popups and hidden buttons
+
+- Actions refuse with `SAP_CONNECTION_BROKEN` when SAP GUI shows its native "Connection to partner ... broken" box
+  (scripting keeps returning the stale screen), with `SAP_GUI_SECURITY_PROMPT` while SAP GUI Security asks about a
+  script, and with `SAP_GUI_DIALOG_BLOCKING` for any other native dialog of the session. `doctor` adds the check
+  `sap_gui_dialogs`.
+- Actions on a window below an open modal popup refuse with `POPUP_OPEN` instead of being silently ignored by SAP.
+- `screen read` lists toolbar buttons SAP GUI moved behind "More" (`hidden_toolbar_buttons`) and, while a popup is
+  open, the screen it sits on (`main_screen`).
+
 ### The read-only guard fails closed
 
 - Exporting a list or grid to a local file still runs under `--read-only`: the ALV Export menu with Spreadsheet,

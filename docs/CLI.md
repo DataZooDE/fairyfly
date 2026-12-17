@@ -169,6 +169,25 @@ buttons report `selected`; buttons, tabs, check boxes and radio buttons report t
 - Status messages: an action that leaves an information, success or warning message succeeds and reports
   `status_message`. Error and abort messages (type E and A) fail with `ACTION_FAILED` or `ACTION_ABORTED`.
 
+### Blocked sessions and popups
+
+Before an action (`element click|fill|f4`, `key send`, `menu select`, `transaction start`, `popup close`) fairyfly
+checks what SAP GUI does not report through scripting:
+
+- a native SAP GUI dialog (Win32 `#32770` of this logon session's SAP GUI processes, text read with a timeout).
+  SAP GUI's "Connection to partner ... broken" / "Verbindung zum Partner ... abgebrochen" box, or a box naming the
+  connection's host, gives `SAP_CONNECTION_BROKEN`: scripting keeps answering with the stale screen. SAP GUI
+  Security asking whether a script may attach gives `SAP_GUI_SECURITY_PROMPT`; any other such dialog
+  `SAP_GUI_DIALOG_BLOCKING`. `error.dialog` holds its title and text. Dialogs of another session's window, SAP's own
+  popups and boxes parked off-screen are ignored. `doctor` reports them as the check `sap_gui_dialogs`;
+- an action addressed to a window below an open modal popup (for example `wnd[0]/...` while `wnd[1]` is open) gives
+  `POPUP_OPEN` with `error.popup` (window, title): SAP accepts such an action and silently ignores it. Address the
+  popup (`@active/...`) or close it. `transaction start` and `popup close` check only for native dialogs.
+
+`screen read` adds two fields when they apply: `main_screen` (transaction, program, screen number and title of the
+screen under an open popup; GuiSessionInfo describes the popup itself) and `hidden_toolbar_buttons` (buttons SAP GUI
+moved behind a toolbar's "More" on a narrow window, `behind_more: true`; `element click` presses them by id).
+
 ## Batch mode
 
 `batch [--file PATH] [--stop-on-error]` reads one command per line from stdin or a file and runs them in one process
