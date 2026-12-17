@@ -277,8 +277,13 @@ int TreeRenderer::calculate_path_depth(const std::string& path) {
 
 void TreeRenderer::render_flat_tree_with_paths(std::ostringstream& oss, const json& nodes, const std::string& indent) {
     oss << indent << "```\n";
+    int hidden = 0;
     for (const auto& node : nodes) {
         if (!node.is_object()) continue;
+        if (node.value("hidden", false)) {   // loaded, but inside a collapsed folder: not on the screen
+            ++hidden;
+            continue;
+        }
 
         const std::string path = node.value("path", "");
         const std::string text = node.value("text", "");
@@ -290,7 +295,9 @@ void TreeRenderer::render_flat_tree_with_paths(std::ostringstream& oss, const js
         oss << indent << tree_indent << branch << text << "\n";
     }
     oss << indent << "```\n\n";
-    oss << indent << "_" << nodes.size() << " nodes extracted_\n\n";
+    oss << indent << "_" << nodes.size() << " nodes extracted";
+    if (hidden > 0) oss << "; " << hidden << " under collapsed folders not shown";
+    oss << "_\n\n";
 }
 
 void TreeRenderer::render_flat_tree_table_with_columns(std::ostringstream& oss, const json& nodes, const json& columns, const std::string& indent) {
@@ -330,8 +337,13 @@ void TreeRenderer::render_flat_tree_table_with_columns(std::ostringstream& oss, 
     oss << "\n";
 
     // Render each node as table row
+    int hidden = 0;
     for (const auto& node : nodes) {
         if (!node.is_object()) continue;
+        if (node.value("hidden", false)) {   // inside a collapsed folder
+            ++hidden;
+            continue;
+        }
 
         const std::string path = node.value("path", "");
         const std::string text = node.value("text", "");
@@ -366,7 +378,9 @@ void TreeRenderer::render_flat_tree_table_with_columns(std::ostringstream& oss, 
     }
 
     oss << "\n";
-    oss << indent << "_" << nodes.size() << " nodes with " << display_columns.size() << " columns_\n\n";
+    oss << indent << "_" << nodes.size() << " nodes with " << display_columns.size() << " columns";
+    if (hidden > 0) oss << "; " << hidden << " under collapsed folders not shown";
+    oss << "_\n\n";
 }
 
 void TreeRenderer::render_table_tree(std::ostringstream& oss, const json& nodes, const json& columns, const std::string& indent) {

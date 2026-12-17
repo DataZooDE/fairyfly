@@ -21,6 +21,9 @@ Examples (TREE and GRID stand for observed IDs):
   fairyfly element click "wnd[0]/tbar[0]/btn[3]" --connection 3
   fairyfly element click "TREE" --node-key "          1" --tree-action expand --connection 3
   fairyfly element click "TREE" --node-key "          8" --tree-action doubleclick --connection 3
+  fairyfly element click "TREE" --tree-path "Sales and Distribution > Sales > Sales Documents"
+  fairyfly element click "wnd[0]/usr/cntlGRID/shellcont/shell/btn_&MB_EXPORT" --menu-item "Spreadsheet"
+  fairyfly element click "wnd[0]/usr/tblSAPMV45ATCTRL_U_ERF_AUFTRAG" --row 25
   fairyfly element click "GRID" --row 0 --column "NAME" --doubleclick --connection 3
 )HELP");
         cmd_->add_option("element", element_, "Element ID (e.g., wnd[0]/usr/btn[3] or @active/usr/btn[3]). "
@@ -40,9 +43,14 @@ Examples (TREE and GRID stand for observed IDs):
             "Tree action: select, expand, collapse, doubleclick, contextmenu (default: doubleclick)")
             ->default_val("doubleclick")
             ->check(CLI::IsMember({"select", "expand", "collapse", "doubleclick", "contextmenu"}));
+        cmd_->add_option("--tree-path", tree_path_,
+            "Tree node by its texts, e.g. \"Sales and Distribution > Sales > Orders\" (exact, then prefix, then "
+            "contains; folders on the way are opened). Instead of --node-key");
         cmd_->add_option("--menu-item", menu_item_,
-            "Context-menu item text (required with --tree-action contextmenu)");
-        cmd_->add_option("--row", row_, "Zero-based GridView row to select");
+            "Context-menu item text (with --tree-action contextmenu, or with a grid toolbar menu button "
+            ".../shell/btn_<ID> such as Export: opens its dropdown and selects the entry)");
+        cmd_->add_option("--row", row_, "Zero-based GridView row to select, or the absolute row of a table control "
+                                         "(GuiTableControl, scrolled into view)");
         cmd_->add_option("--column", column_, "GridView column ID to activate");
         cmd_->add_flag("--doubleclick", doubleclick_,
             "Double-click the GridView cell at --row/--column (opens the row's detail)");
@@ -52,7 +60,7 @@ Examples (TREE and GRID stand for observed IDs):
     Result execute(cli::CommandHandler& handler) override {
         return handler.handle_click(element_, conn_id_, wait_for_window_, timeout_ms_,
                                      node_key_, tree_action_, menu_item_, row_, column_,
-                                     doubleclick_);
+                                     doubleclick_, tree_path_);
     }
 
 private:
@@ -63,6 +71,7 @@ private:
     std::string node_key_;           // Tree node key
     std::string tree_action_ = "doubleclick";  // Tree action
     std::string menu_item_;
+    std::string tree_path_;          // "A > B > C"
     std::optional<int> row_;
     std::string column_;
     bool doubleclick_ = false;

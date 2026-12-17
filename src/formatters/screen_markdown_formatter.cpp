@@ -92,8 +92,29 @@ void render_header(std::ostringstream& oss, const json& data, bool compact) {
             << (user.empty() ? std::string("not logged on") : "user `" + user + "`") << "\n\n";
     }
 
+    // A popup is open: GuiSessionInfo describes the popup, so name the screen it sits on (MainScreenMemory).
+    if (data.contains("main_screen") && data["main_screen"].is_object()) {
+        const auto& main = data["main_screen"];
+        oss << "**Popup over:** `" << main.value("transaction", "") << "` " << main.value("program", "") << "/"
+            << main.value("screen_number", "") << " " << main.value("title", "") << "\n\n";
+    }
+
     if (!compact) {
         oss << "**Screen ID:** `" << screen_id << "`\n\n";
+    }
+
+    // Toolbar buttons SAP GUI put behind "More" on a narrow window: still pressable by id.
+    if (data.contains("hidden_toolbar_buttons") && data["hidden_toolbar_buttons"].is_array() &&
+        !data["hidden_toolbar_buttons"].empty()) {
+        oss << "**Buttons behind More:**";
+        bool first = true;
+        for (const auto& button : data["hidden_toolbar_buttons"]) {
+            const std::string text = button.value("text", "");
+            oss << (first ? " " : "; ") << "`" << button.value("id", "") << "` "
+                << (text.empty() ? button.value("tooltip", "") : text);
+            first = false;
+        }
+        oss << "\n\n";
     }
 
     if (data.contains("status_bar") && data["status_bar"].is_object()) {

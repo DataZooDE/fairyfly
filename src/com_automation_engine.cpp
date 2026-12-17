@@ -5,6 +5,7 @@
 #include "include/object_tree_diag.h"
 #include "include/session_facts.h"
 #include "include/session_info.h"
+#include "include/table_data_extractor.h"
 #include "include/connection_launcher.h"
 #include "include/action_status.h"
 #include "include/field_fill_info.h"
@@ -21,6 +22,8 @@
 #include "include/cli_handler.h"
 #include "include/string_utils.h"
 #include "include/system/window_owner.h"
+#include "include/system/sap_gui_process.h"
+#include "include/gui_rules.h"
 #include "include/base64.h"
 #include <spdlog/spdlog.h>
 #include <chrono>
@@ -1988,6 +1991,185 @@ nlohmann::json ComAutomationEngine::get_application_info() const
     }
 
     return info;
+}
+
+namespace {
+/// Native SAP GUI dialogs that block this session: the error to return, or nullopt.
+std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, const ComGuiConnectionPtr& connection)
+{
+    std::vector<std::uintptr_t> handles;
+    std::vector<std::string> titles;
+    const std::string session_id = session->get_id();
+    for (int i = 0; i < 8; ++i) {
+        ComGuiElementPtr window;
+        try { window = session->find_element_by_id(session_id + "/wnd[" + std::to_string(i) + "]"); }
+        catch (const std::exception&) { window.reset(); }
+        if (!window) break;
+        try { handles.push_back(system::sap_com_long_to_window_handle(window->get_int_property(L"Handle"))); }
+        catch (const std::exception&) {}
+        try { titles.push_back(window->get_text()); } catch (const std::exception&) {}
+    }
+    if (handles.empty()) return std::nullopt;
+    const auto probe = system::probe_sap_gui(handles.front());
+    if (probe.native_dialogs.empty()) return std::nullopt;
+    std::vector<DialogFacts> dialogs;
+    for (const auto& d : probe.native_dialogs) {
+        DialogFacts facts;
+        facts.title = d.title;
+        facts.text = d.text;
+        facts.left = d.left;
+        facts.owned_by_other_session = d.root_owner_is_session_window &&
+            std::find(handles.begin(), handles.end(), d.root_owner) == handles.end();
+        facts.owned_by_this_session =
+            std::find(handles.begin(), handles.end(), d.root_owner) != handles.end();
+        dialogs.push_back(std::move(facts));
+    }
+    std::string host;
+    try { if (connection) host = connection_host_from_string(connection->get_connection_string()); }
+    catch (const std::exception&) {}
+    const auto finding = classify_native_dialogs(dialogs, titles, host);
+    if (finding.verdict == DialogVerdict::None) return std::nullopt;
+    Result result;
+    switch (finding.verdict) {
+    case DialogVerdict::ConnectionBroken:
+        result.set_error("SAP_CONNECTION_BROKEN",
+                         "SAP GUI lost the connection to the SAP system (its box '" + finding.title +
+                             "' is open). Scripting still shows the last screen; nothing would reach SAP.",
+                         json::array({"Close the box in SAP GUI on the desktop, then start the session again "
+                                      "(fairyfly session launch <connection> --login)"}));
+        break;
+    case DialogVerdict::SecurityPrompt:
+        result.set_error("SAP_GUI_SECURITY_PROMPT",
+                         "SAP GUI Security asks on the desktop whether a script may attach; the session waits for it.",
+                         json::array({"Allow the connection in SAP GUI on the desktop, then retry"}));
+        break;
+    default:
+        result.set_error("SAP_GUI_DIALOG_BLOCKING",
+                         "A SAP GUI dialog ('" + finding.title + "') waits for an answer on the desktop and blocks the session.",
+                         json::array({"Answer or close the dialog on the desktop, then retry"}));
+        break;
+    }
+    result.error["dialog"] = {{"title", finding.title}, {"text", finding.text}};
+    spdlog::warn("check_action_preconditions|{}|title={}", result.error["code"].get<std::string>(), finding.title);
+    return result;
+}
+} // namespace
+
+namespace {
+// The popup check could not tell which window is active: whether the action lands below a popup is unknown.
+Result popup_state_unknown(const std::string& target, const std::string& why)
+{
+    Result result;
+    result.set_error("POPUP_STATE_UNKNOWN", "Refused under read-only: SAP GUI could not say which window is active (" + why + ").",
+                     json::array({"Read the screen, then try again"}));
+    result.error["target"] = target;
+    return result;
+}
+} // namespace
+
+std::optional<Result> ComAutomationEngine::check_action_preconditions(const std::string& target, bool popup_check) const
+{
+    if (!current_session_) return std::nullopt;
+    try {
+        if (auto blocked = blocking_dialog_error(current_session_, current_connection_)) return blocked;
+        if (!popup_check) return std::nullopt;
+        const int target_index = target_window_index(target);
+        if (target_index < 0) return std::nullopt;
+        auto active = current_session_->get_active_window();
+        if (!active) return popup_state_unknown(target, "SAP GUI reports no active window");
+        const int active_index = WindowId(active->get_id()).get_index();
+        std::string type;
+        try { type = active->get_type(); } catch (const std::exception&) {}
+        const auto reason = popup_block_reason(active_index, type, target_index);
+        if (!reason) return std::nullopt;
+        std::string title;
+        try { title = active->get_title(); } catch (const std::exception&) {}
+        Result result;
+        result.set_error("POPUP_OPEN", "Refused: " + *reason + ".",
+                         json::array({"Answer or close the popup first (screen read shows it; popup close or element "
+                                      "click @active/...)",
+                                      "Address the popup's own elements with @active/... or wnd[" +
+                                          std::to_string(active_index) + "]/..."}));
+        result.error["popup"] = {{"window", "wnd[" + std::to_string(active_index) + "]"}, {"title", title}};
+        result.error["target"] = target;
+        return result;
+    } catch (const std::exception& e) {
+        spdlog::debug("check_action_preconditions|failed|error={}", e.what());
+        // the caller decides: refused under --read-only, ignored in write mode (CommandHandler::action_preconditions)
+        if (popup_check && target_window_index(target) >= 0) return popup_state_unknown(target, e.what());
+        return std::nullopt;
+    }
+}
+
+GuardContext ComAutomationEngine::read_guard_context() const
+{
+    GuardContext context;
+    context.mode = guard_mode();
+    if (context.mode == GuardMode::Legacy || !current_session_) return context;
+    try {
+        const auto info = read_session_info_fields(*current_session_, true);
+        context.language = guard_language_from_sap(info.value("language", std::string()));
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|language unreadable|error={}", e.what());
+    }
+    std::string title;
+    try {
+        if (auto main = current_session_->find_element_by_id(resolve_element_path(ElementId("wnd[0]")).path))
+            title = main->get_text();
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|title unreadable|error={}", e.what());
+    }
+    // A selection screen is a property of the dynpro: remembered per screen, so wnd[0]/usr (hundreds of labels
+    // on a classic list) is listed once per screen, and only until its first selection field.
+    std::string screen_key;
+    try {
+        IDispatchPtr info = current_session_->get_dispatch_property(L"Info");
+        if (info) {
+            SapGuiObject fields(info);
+            auto read = [&](const wchar_t* member) {
+                try { return fields.get_string_property(member); } catch (const std::exception&) { return std::string(); }
+            };
+            screen_key = selection_screen_key(read(L"SystemName"), read(L"Client"), read(L"Program"),
+                                              read(L"ScreenNumber"), title);
+        }
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|screen unreadable|error={}", e.what());
+    }
+    if (const auto known = selection_memory_.recall(screen_key)) {
+        context.selection_screen = *known;
+    } else {
+        bool selection = false;
+        bool listed = false;
+        try {
+            if (auto usr = current_session_->find_element_by_id(resolve_element_path(ElementId("wnd[0]/usr")).path)) {
+                for (const auto& child : enumerate_collection(usr->children(), 500)) {   // one IEnumVARIANT walk
+                    try {
+                        if (child && is_selection_id(child->get_id())) {
+                            selection = true;
+                            break;
+                        }
+                    } catch (const std::exception&) {}
+                }
+                listed = true;
+            }
+        } catch (const std::exception& e) {
+            spdlog::debug("read_guard_context|usr unreadable|error={}", e.what());
+        }
+        context.selection_screen = selection;
+        if (listed) selection_memory_.remember(screen_key, selection);   // an unreadable screen is asked again
+    }
+    context.display_screen = is_display_title(title, context.language);
+    context.title = title;
+    try {   // a popup on top: its title names the list export's own dialogs
+        if (const auto active = current_session_->get_active_window()) {
+            if (WindowId(active->get_id()).get_index() > 0) context.popup_title = active->get_title();
+        }
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|popup title unreadable|error={}", e.what());
+    }
+    spdlog::debug("read_guard_context|language={}|selection={}|display={}|title={}",
+                  static_cast<int>(context.language), context.selection_screen, context.display_screen, title);
+    return context;
 }
 
 WindowId ComAutomationEngine::get_active_window_id() const

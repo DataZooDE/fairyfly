@@ -29,6 +29,7 @@ struct TableData {
     int visible_row_count = 0;  // VisibleRowCount: rows the control shows in its viewport (not rows read)
     int row_offset = 0;         // index of the first returned row
     int empty_rows_trimmed = 0; // trailing all-empty (padding) rows removed from `rows`
+    bool grid_held = false;     // the grid did not scroll to the rows asked for (grid_scroll_held): rows may be missing
 };
 
 /// Read a bounded grid using a column order resolved once for the whole grid.

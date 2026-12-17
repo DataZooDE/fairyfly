@@ -10,6 +10,7 @@
 #include "screen_reader.h"
 #include "element_metadata_extractor.h"
 #include <functional>
+#include "read_only_guard.h"
 #include <memory>
 #include <cstdint>
 #include <optional>
@@ -41,6 +42,8 @@ private:
     std::uint64_t generation_ = 0;  ///< ++ at every adopted SAP Logon
     ComGuiConnectionPtr current_connection_;
     ComGuiSessionPtr current_session_;
+    // per screen: whether it is a selection screen (read_guard_context lists wnd[0]/usr once per screen)
+    mutable SelectionScreenMemory selection_memory_;
 
     // Extracted service classes
     std::unique_ptr<ConnectionLauncher> connection_launcher_;
@@ -196,6 +199,12 @@ public:
     /// Returns dialog metadata if modal dialog exists (non-wnd[0]), or empty json if on main window
     /// Dialog metadata includes: window_id, type, title, message, buttons
     nlohmann::json detect_modal_dialog() const override;
+
+    /// What the read-only guard needs to know about the current screen: logon language (GuiSessionInfo), whether
+    /// wnd[0] is a selection screen and whether its title says it only displays. Never throws; parts that cannot
+    /// be read keep their default (which proves nothing safe). Legacy mode reads nothing.
+    GuardContext read_guard_context() const override;
+    std::optional<Result> check_action_preconditions(const std::string& target, bool popup_check) const override;
 
 };
 

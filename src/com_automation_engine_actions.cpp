@@ -292,7 +292,8 @@ Result ComAutomationEngine::select_menu(const std::string& menu_path, const std:
             // Judge the item that was actually matched, not just what the caller typed.
             std::string real_text;
             try { real_text = item->get_property_string(L"Text"); } catch (const std::exception&) {}
-            const auto rule = matched_read_only_rule("GuiMenu", normalize_menu_segment(real_text), "", item_id);
+            const auto rule = matched_read_only_rule("GuiMenu", normalize_menu_segment(real_text), "", item_id,
+                                                     read_guard_context());
             if (!rule.empty()) return make_read_only_refusal(item_id, "GuiMenu", real_text, "", rule);
         }
         if (!item->is_enabled()) {

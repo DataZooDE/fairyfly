@@ -2,6 +2,7 @@
 #include "include/cli_handler.h"
 #include "include/build_version.h"
 #include "include/doctor_checks.h"
+#include "include/system/sap_gui_process.h"
 #include "include/automation_engine.h"
 #include "include/config/data_dir.h"
 #include "include/link/proxy_cli.h"
@@ -25,6 +26,17 @@ Result CommandHandler::handle_doctor()
     doctor::probe_desktop(station, desktop);
     checks.push_back(doctor::judge_desktop(station, desktop));
     checks.push_back(doctor::judge_processes(doctor::probe_processes()));
+    {
+        std::vector<sap::DialogFacts> dialogs;
+        for (const auto& d : system::probe_sap_gui(0).native_dialogs) {
+            sap::DialogFacts facts;
+            facts.title = d.title;
+            facts.text = d.text;
+            facts.left = d.left;
+            dialogs.push_back(std::move(facts));
+        }
+        checks.push_back(doctor::judge_sap_gui_dialogs(dialogs));
+    }
     checks.push_back(doctor::judge_client_security(doctor::probe_client_security()));
     checks.push_back(doctor::judge_notifications(packaging::kPackage, text::wide_to_utf8_lossy(link::approval::this_process_toast_identity().app_id)));
 #else
