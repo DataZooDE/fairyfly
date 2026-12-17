@@ -1728,18 +1728,13 @@ void collect_element_ids(const json& node, std::vector<std::string>& out) {
     }
 }
 
-std::vector<std::string> direct_child_ids(const ComGuiSession& session, const std::string& container_id) {
-    std::vector<std::string> ids;
+// wnd[0]/usr's Children.Count: one read (listing the ids would read Id and Type of every child, hundreds of label
+// cells on a classic list). -1 when it cannot be read, which never matches a remembered screen.
+int usr_child_count(const ComGuiSession& session, const std::string& main_id) {
     try {
-        auto container = session.find_element_by_id(container_id);
-        if (!container) return ids;
-        for (const auto& child : enumerate_collection(container->children(), 500)) {   // one IEnumVARIANT walk
-            try {
-                if (child) ids.push_back(child->get_id());
-            } catch (const std::exception&) {}
-        }
+        if (auto usr = session.find_element_by_id(main_id + "/usr")) return usr->get_child_count();
     } catch (const std::exception&) {}
-    return ids;
+    return -1;
 }
 
 // "/app/con[0]/ses[0]/wnd[1]" -> "/app/con[0]/ses[0]/wnd[0]"
@@ -1804,7 +1799,7 @@ void ScreenReader::add_main_screen(nlohmann::json& data, const std::string& wind
             facts.program = session_->get_program();
             facts.screen_number = session_->get_screen_number();
             facts.title = data.value("title", std::string());
-            facts.usr_ids = direct_child_ids(*session_, main_id + "/usr");
+            facts.usr_child_count = usr_child_count(*session_, main_id);
             MainScreenMemory::instance().remember(session_id, std::move(facts));
             return;
         }
@@ -1813,7 +1808,7 @@ void ScreenReader::add_main_screen(nlohmann::json& data, const std::string& wind
             if (auto main = session_->find_element_by_id(main_id)) main_title = main->get_text();
         } catch (const std::exception&) {}
         const auto remembered = MainScreenMemory::instance().recall(session_id, transaction, main_title,
-                                                                    direct_child_ids(*session_, main_id + "/usr"));
+                                                                    usr_child_count(*session_, main_id));
         if (!remembered) return;
         data["main_screen"] = {{"transaction", remembered->transaction},
                                {"program", remembered->program},
