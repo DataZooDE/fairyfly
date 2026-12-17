@@ -165,6 +165,7 @@ set(FAIRYFLY_LIB_SOURCES
     src/read_only_guard.cpp
     src/read_only_rules.cpp
     src/gui_rules.cpp
+    src/tree_navigation.cpp
     src/cli_entry.cpp
     src/audit_log.cpp
     src/build_version.cpp
