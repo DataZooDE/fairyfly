@@ -262,3 +262,57 @@ TEST_CASE("markdown of a diff names each change in one line", "[screen_diff][mar
     CHECK(md.find("- `wnd[0]/usr/txtF9`") != std::string::npos);
     CHECK(md.find("changes_only=false") != std::string::npos);   // how to get the whole screen
 }
+
+// ---- crew review 2026-12-17 ------------------------------------------------------------------------------------
+
+TEST_CASE("cache: reads older than the time limit are not diffed against", "[screen_diff]") {
+    long long now = 1000;
+    ScreenReadCache cache(3, 64, std::chrono::seconds(600), [&] { return std::chrono::seconds(now); });
+    cache.answer("p", "o", read_of(6), true);
+    json again = read_of(6);
+    element(again, 0)["text"] = "x";
+    now += 599;
+    CHECK(cache.answer("p", "o", again, true)["changes_only"] == true);
+    now += 601;   // a later conversation under the same token: whole
+    CHECK(cache.answer("p", "o", again, true) == again);
+}
+
+TEST_CASE("cache: a fill names its field whatever window prefix it used, and waits for its screen", "[screen_diff]") {
+    ScreenReadCache cache;
+    cache.answer("p", "o", read_of(6), true);
+    cache.note_filled("p", {"@active/usr/txtF0", "/app/con[0]/ses[0]/wnd[0]/usr/txtF1"});
+    // a popup read in between does not use the fills up
+    cache.answer("p", "o", read_of(2, "Information", "wnd[1]"), true);
+    json after = read_of(6);
+    element(after, 0)["text"] = "typed";
+    element(after, 1)["text"] = "typed too";
+    element(after, 2)["text"] = "derived";
+    const json diff = cache.answer("p", "o", after, true);
+    REQUIRE(diff["changes_only"] == true);
+    CHECK_FALSE(change_for(diff, "wnd[0]/usr/txtF0")->contains("set_by_sap"));
+    CHECK_FALSE(change_for(diff, "wnd[0]/usr/txtF1")->contains("set_by_sap"));
+    CHECK(change_for(diff, "wnd[0]/usr/txtF2")->at("set_by_sap") == true);
+}
+
+TEST_CASE("markdown of a diff shows replaced tables and changed tree nodes", "[screen_diff][markdown]") {
+    json grid = {{"id", "wnd[0]/usr/cntlGRID/shellcont/shell"}, {"type", "GuiShell"},
+                 {"table_data", {{"columns", {"VBELN", "NETWR"}}, {"row_offset", 0},
+                                 {"rows", json::array({json::array({"1", "10"})})}}}};
+    json tree = {{"id", "wnd[0]/usr/cntlTREE/shellcont/shell"}, {"type", "GuiShell"},
+                 {"tree_nodes", json::array({{{"key", "A"}, {"text", "Sales"}}})}};
+    json before = read_of(6);
+    before["elements"].push_back(grid);
+    before["elements"].push_back(tree);
+    json after = before;
+    after["elements"][6]["table_data"]["row_offset"] = 20;
+    after["elements"][6]["table_data"]["rows"] = json::array({json::array({"4711", "99.50"})});
+    after["elements"][7]["tree_nodes"][0]["text"] = "Sales and Distribution";
+    const auto diff = diff_screen_reads(before, after, {});
+    REQUIRE(diff.has_value());
+    const std::string md = screen_diff_markdown(*diff);
+    INFO(md);
+    CHECK(md.find("4711") != std::string::npos);
+    CHECK(md.find("99.50") != std::string::npos);
+    CHECK(md.find("VBELN") != std::string::npos);
+    CHECK(md.find("\"Sales\" -> \"Sales and Distribution\"") != std::string::npos);
+}
