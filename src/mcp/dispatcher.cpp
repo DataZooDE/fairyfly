@@ -1164,19 +1164,7 @@ void CommandDispatcher::remember_screen_read(Result& result, const std::string& 
     const std::string connection = result.data.contains("connection_id") ? result.data["connection_id"].dump()
                                    : args.contains("connection")          ? args["connection"].dump()
                                                                           : std::string();
-    // the SAP session behind the connection id: a reused id or a replaced session starts over with whole reads
-    std::string session;
-    if (facts_provider_) {
-        std::optional<int> id;
-        if (result.data.contains("connection_id") && result.data["connection_id"].is_number_integer())
-            id = result.data["connection_id"].get<int>();
-        else if (args.contains("connection") && args["connection"].is_number_integer())
-            id = args["connection"].get<int>();
-        try {
-            if (const auto facts = facts_provider_(id)) session = facts->session_identity;
-        } catch (...) {}
-    }
-    const std::string scope = principal_key(principal) + "\n" + connection + "\n" + session;
+    const std::string scope = principal_key(principal) + "\n" + connection;   // fills and reads of this caller
     if (name == "gui_element_fill") {
         std::vector<std::string> ids;
         for (const char* key : {"element", "id", "element_id"})
@@ -1192,8 +1180,14 @@ void CommandDispatcher::remember_screen_read(Result& result, const std::string& 
     json options = args;
     options.erase("changes_only");
     options.erase("connection");
+    // The SAP session the read came from, as the read itself names it (system, client, user and the session path of
+    // screen_id): a connection id reused for another logon starts over with whole reads. No extra SAP or facts call.
+    std::string session = result.data.value("system", std::string()) + "/" + result.data.value("client", std::string()) +
+                          "/" + result.data.value("user", std::string());
+    const std::string screen_id = result.data.value("screen_id", std::string());
+    if (const auto wnd = screen_id.rfind("/wnd["); wnd != std::string::npos) session += "/" + screen_id.substr(0, wnd);
     const bool changes_only = !args.contains("changes_only") || args["changes_only"] != false;
-    result.data = screen_reads_->answer(scope, options.dump(), result.data, changes_only);
+    result.data = screen_reads_->answer(scope, session + "\n" + options.dump(), result.data, changes_only);
 }
 
 /// Owner-mode gui_screen_read: when the screen is still the one checked before the call, the result carries its
