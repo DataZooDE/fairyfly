@@ -42,6 +42,8 @@ private:
     std::uint64_t generation_ = 0;  ///< ++ at every adopted SAP Logon
     ComGuiConnectionPtr current_connection_;
     ComGuiSessionPtr current_session_;
+    // per screen: whether it is a selection screen (read_guard_context lists wnd[0]/usr once per screen)
+    mutable SelectionScreenMemory selection_memory_;
 
     // Extracted service classes
     std::unique_ptr<ConnectionLauncher> connection_launcher_;

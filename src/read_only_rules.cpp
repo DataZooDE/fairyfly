@@ -575,16 +575,46 @@ GuardLanguage guard_language_from_sap(const std::string& sap_language) {
     return GuardLanguage::Unknown;
 }
 
+bool is_selection_id(const std::string& raw) {
+    if (raw.find("%_") != std::string::npos) return true;
+    std::string id = raw;
+    std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) { return std::toupper(c); });
+    const size_t slash = id.find_last_of('/');
+    const std::string leaf = slash == std::string::npos ? id : id.substr(slash + 1);
+    return leaf.size() > 4 && ends_with(leaf, "-LOW");
+}
+
 bool is_selection_screen(const std::vector<std::string>& usr_ids) {
-    for (const auto& raw : usr_ids) {
-        if (raw.find("%_") != std::string::npos) return true;
-        std::string id = raw;
-        std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) { return std::toupper(c); });
-        const size_t slash = id.find_last_of('/');
-        const std::string leaf = slash == std::string::npos ? id : id.substr(slash + 1);
-        if (leaf.size() > 4 && ends_with(leaf, "-LOW")) return true;
+    return std::any_of(usr_ids.begin(), usr_ids.end(), [](const std::string& id) { return is_selection_id(id); });
+}
+
+std::string selection_screen_key(const std::string& system, const std::string& client, const std::string& program,
+                                 const std::string& screen_number, const std::string& title) {
+    if (program.empty() || screen_number.empty()) return {};
+    std::string key;
+    for (const auto* part : {&system, &client, &program, &screen_number, &title}) {
+        key += std::to_string(part->size());   // length-prefixed: the parts cannot run into each other
+        key += ':';
+        key += *part;
     }
-    return false;
+    return key;
+}
+
+std::optional<bool> SelectionScreenMemory::recall(const std::string& key) const {
+    if (key.empty()) return std::nullopt;
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& [k, v] : screens_)
+        if (k == key) return v;
+    return std::nullopt;
+}
+
+void SelectionScreenMemory::remember(const std::string& key, bool selection) {
+    if (key.empty()) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    screens_.erase(std::remove_if(screens_.begin(), screens_.end(), [&](const auto& e) { return e.first == key; }),
+                   screens_.end());
+    screens_.emplace_back(key, selection);
+    while (static_cast<int>(screens_.size()) > kCapacity) screens_.pop_front();
 }
 
 bool is_display_title(const std::string& title, GuardLanguage language) {

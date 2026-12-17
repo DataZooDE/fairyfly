@@ -196,7 +196,7 @@ key runs only when something proves it safe:
 
 - a safe key or standard toolbar position: Enter (main window only), F1, F3, F4, F12, Shift+F3, Ctrl+F (find) and the
   page keys; `tbar[0|1]/btn[N]` counts as function key N;
-- F8 and Execute only on a report selection screen (parameters or select-options on `wnd[0]/usr`);
+- F8 and Execute only on a report selection screen (parameters or select-options on `wnd[0]/usr`; known once per screen: system, client, program, screen number and title);
 - a safe ALV function code of a grid toolbar button (`&MB_FILTER`, `&FIND`, `&SORT_ASC`, `&DETAIL`, `&REFRESH`, ...);
 - a safe word in the session's logon language, English or German (Display/Anzeigen, Find/Suchen, Refresh/Aktualisieren,
   Details, Overview/Übersicht, Back/Zurück, Help/Hilfe, Sort, Filter, Job log, Spool, ...). Cancel/Abbrechen and

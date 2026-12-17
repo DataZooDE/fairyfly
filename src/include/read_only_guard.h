@@ -2,6 +2,9 @@
 
 #include <optional>
 #include <string>
+#include <utility>
+#include <mutex>
+#include <deque>
 #include <vector>
 #include "core.h"
 
@@ -44,6 +47,24 @@ struct GuardContext {
 /// A selection screen holds parameters or select-options: ids with "%_" (texts, option pushbuttons) or a
 /// "-LOW" field. `usr_ids` are the ids (or names) of the controls under wnd[0]/usr.
 bool is_selection_screen(const std::vector<std::string>& usr_ids);
+/// One id of wnd[0]/usr that makes it a selection screen ("%_", or a field ending in "-LOW"): the walk over
+/// wnd[0]/usr stops at the first one.
+bool is_selection_id(const std::string& id);
+/// The screen a selection-screen answer belongs to: system, client, program, screen number and wnd[0]'s title.
+/// "" (never remembered) when the program or the screen number is unknown.
+std::string selection_screen_key(const std::string& system, const std::string& client, const std::string& program,
+                                 const std::string& screen_number, const std::string& title);
+/// Whether a screen is a selection screen is a property of its dynpro: remembered for the last kCapacity
+/// screens, so a guarded action lists wnd[0]/usr once per screen, not on every click. Thread-safe.
+class SelectionScreenMemory {
+public:
+    static constexpr int kCapacity = 32;
+    std::optional<bool> recall(const std::string& key) const;
+    void remember(const std::string& key, bool selection);
+private:
+    mutable std::mutex mutex_;
+    std::deque<std::pair<std::string, bool>> screens_;   // newest last
+};
 /// The window title says the screen only displays ("Display Sales Order", "Kundenauftrag anzeigen") and names
 /// no change, create or edit. Unknown language: false.
 bool is_display_title(const std::string& title, GuardLanguage language);
