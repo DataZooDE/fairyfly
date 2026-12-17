@@ -182,20 +182,18 @@ std::vector<std::string> hidden_toolbar_buttons(const std::vector<std::string>& 
 // ---------------------------------------------------------------------------------------------------------------
 
 void MainScreenMemory::remember(const std::string& session_id, MainScreenFacts facts) {
-    std::sort(facts.usr_ids.begin(), facts.usr_ids.end());
     std::lock_guard<std::mutex> lock(mutex_);
     by_session_[session_id] = std::move(facts);
 }
 
 std::optional<MainScreenFacts> MainScreenMemory::recall(const std::string& session_id,
                                                         const std::string& transaction, const std::string& title,
-                                                        std::vector<std::string> usr_ids) {
-    std::sort(usr_ids.begin(), usr_ids.end());
+                                                        int usr_child_count) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto it = by_session_.find(session_id);
     if (it == by_session_.end()) return std::nullopt;
     const auto& f = it->second;
-    if (f.transaction != transaction || f.title != title || f.usr_ids != usr_ids) {
+    if (f.transaction != transaction || f.title != title || usr_child_count < 0 || f.usr_child_count != usr_child_count) {
         by_session_.erase(it);
         return std::nullopt;
     }

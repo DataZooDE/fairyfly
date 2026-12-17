@@ -90,7 +90,7 @@ struct MainScreenFacts {
     std::string program;
     std::string screen_number;
     std::string title;                  ///< wnd[0]'s title
-    std::vector<std::string> usr_ids;   ///< the ids under wnd[0]/usr
+    int usr_child_count = -1;           ///< wnd[0]/usr Children.Count (one read; -1 unknown, never matches)
 };
 
 class MainScreenMemory {
@@ -98,9 +98,9 @@ public:
     /// Remember the facts of a read with no popup open.
     void remember(const std::string& session_id, MainScreenFacts facts);
     /// While a popup is open: the remembered facts when wnd[0] still shows the same screen (same transaction,
-    /// title and set of usr ids), else nullopt (and the stale entry is dropped).
+    /// title and number of usr children), else nullopt (and the stale entry is dropped).
     std::optional<MainScreenFacts> recall(const std::string& session_id, const std::string& transaction,
-                                          const std::string& title, std::vector<std::string> usr_ids);
+                                          const std::string& title, int usr_child_count);
     void forget(const std::string& session_id);
 
     /// The process-wide memory used by the screen reader.

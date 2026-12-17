@@ -186,7 +186,8 @@ checks what SAP GUI does not report through scripting:
   popup (`@active/...`) or close it. `transaction start` and `popup close` check only for native dialogs.
 
 `screen read` adds two fields when they apply: `main_screen` (transaction, program, screen number and title of the
-screen under an open popup; GuiSessionInfo describes the popup itself) and `hidden_toolbar_buttons` (buttons SAP GUI
+screen under an open popup, as read last without a popup; GuiSessionInfo describes the popup itself; left out when
+the main window's title, transaction or number of controls changed since) and `hidden_toolbar_buttons` (buttons SAP GUI
 moved behind a toolbar's "More" on a narrow window, `behind_more: true`; `element click` presses them by id).
 
 ## Batch mode
