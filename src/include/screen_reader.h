@@ -228,6 +228,13 @@ private:
     };
     TabBulkStats tab_bulk_;
     void attach_tab_diagnostics(Result& result, TreeReaderMode mode) const;
+    /// Toolbar buttons SAP GUI put behind "More" (btnvhmore) on a narrow window: they leave the toolbar's children,
+    /// but FindById still finds and presses them. Added as data["hidden_toolbar_buttons"]. Never throws.
+    void add_hidden_toolbar_buttons(nlohmann::json& data, const std::string& window_id) const;
+    /// With no popup open, remembers wnd[0]'s screen (MainScreenMemory); with a popup open, adds data["main_screen"]
+    /// (transaction, program, screen_number, title of the screen under the popup) when wnd[0] still shows the
+    /// remembered screen. GuiSessionInfo describes the popup then. Never throws.
+    void add_main_screen(nlohmann::json& data, const std::string& window_id) const;
     static Result bulk_unavailable_error(const std::string& reason);
     ObjectTreeSource object_tree_source() const;
     bool report_screen_reader_diagnostics(const std::string& fallback_reason) const;

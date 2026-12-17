@@ -213,6 +213,20 @@ Check judge_sessions(const nlohmann::json& info) {
                         sessions)};
 }
 
+Check judge_sap_gui_dialogs(const std::vector<sap::DialogFacts>& dialogs) {
+    const auto finding = sap::classify_native_dialogs(dialogs, {}, "");
+    if (finding.verdict == sap::DialogVerdict::ConnectionBroken) {
+        Check c{"sap_gui_dialogs", "warn", "SAP GUI shows a broken connection: '" + finding.title + "'", finding.text,
+                "Close the box in SAP GUI and log on again; actions on that session are refused until then"};
+        c.code = "SAP_CONNECTION_BROKEN";
+        return c;
+    }
+    const auto visible = std::count_if(dialogs.begin(), dialogs.end(), [](const sap::DialogFacts& d) { return d.left > -4000; });
+    if (visible == 0) return {"sap_gui_dialogs", "pass", "No SAP GUI dialog waits on the desktop"};
+    return {"sap_gui_dialogs", "info", fmt::format("{} SAP GUI dialog(s) open on the desktop", visible),
+            finding.title.empty() ? std::string() : "first: " + finding.title};
+}
+
 Check judge_sessions_error(const std::string& what) {
     if (what.find("disabled") != std::string::npos || what.find("Scripting") != std::string::npos)
         return {"active_sessions", "fail", "Backend scripting is disabled by server administrator", what,

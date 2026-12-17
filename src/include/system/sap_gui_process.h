@@ -23,6 +23,11 @@ struct NativeDialog {
     std::string image;   ///< file name of the owning process, e.g. saplogon.exe
     std::string title;
     std::string class_name;
+    /// The texts of its Static and Edit controls, joined by newlines (WM_GETTEXT with a timeout; at most 8 KB).
+    std::string text;
+    int left = 0;                              ///< screen x of its left edge; SAP parks hidden boxes at <= -4000
+    std::uintptr_t root_owner = 0;             ///< GetAncestor(GA_ROOTOWNER); the dialog itself when unowned
+    bool root_owner_is_session_window = false; ///< the root owner is a SAP GUI session window (SAP_FRONTEND_SESSION)
 };
 
 struct SapGuiProbe {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 
 #include "include/system/unique_handle.h"
 #include "include/system/window_owner.h"
@@ -68,6 +69,46 @@ struct DialogScan {
     std::vector<NativeDialog> dialogs;
 };
 
+constexpr std::size_t kMaxDialogText = 8 * 1024;
+constexpr int kMaxDialogs = 32;
+
+/// WM_GETTEXT with a timeout: GetWindowText cannot read another process's child controls, and a hung SAP GUI must
+/// not hang the caller.
+std::string window_text_with_timeout(HWND window) {
+    wchar_t buffer[2048] = {};
+    DWORD_PTR copied = 0;
+    if (!SendMessageTimeoutW(window, WM_GETTEXT, static_cast<WPARAM>(std::size(buffer)), reinterpret_cast<LPARAM>(buffer),
+                             SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &copied))
+        return {};
+    buffer[std::size(buffer) - 1] = L'\0';
+    return narrow(buffer);
+}
+
+/// The texts of a dialog's Static and Edit controls (the message of a message box), joined by newlines.
+std::string dialog_text(HWND dialog) {
+    struct Collect {
+        std::string text;
+    } collect;
+    EnumChildWindows(dialog, [](HWND child, LPARAM state) -> BOOL {
+        auto* collect = reinterpret_cast<Collect*>(state);
+        if (collect->text.size() >= kMaxDialogText) return FALSE;
+        wchar_t class_name[32] = {};
+        GetClassNameW(child, class_name, 32);
+        if (_wcsicmp(class_name, L"Static") != 0 && _wcsicmp(class_name, L"Edit") != 0) return TRUE;
+        std::string text = window_text_with_timeout(child);
+        if (text.empty()) return TRUE;
+        if (!collect->text.empty()) collect->text.push_back('\n');
+        collect->text += text;
+        if (collect->text.size() > kMaxDialogText) {
+            std::size_t cut = kMaxDialogText;   // never inside a UTF-8 sequence: the text goes into JSON
+            while (cut > 0 && (static_cast<unsigned char>(collect->text[cut]) & 0xC0) == 0x80) --cut;
+            collect->text.resize(cut);
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&collect));
+    return collect.text;
+}
+
 }  // namespace
 
 SapGuiProbe probe_sap_gui(std::uintptr_t main_window) noexcept {
@@ -87,10 +128,22 @@ SapGuiProbe probe_sap_gui(std::uintptr_t main_window) noexcept {
             const auto owner = std::find_if(scan->processes->begin(), scan->processes->end(),
                                             [&](const SapProcess& p) { return p.pid == pid; });
             if (owner == scan->processes->end()) return TRUE;
+            if (static_cast<int>(scan->dialogs.size()) >= kMaxDialogs) return FALSE;
             wchar_t title[256] = {};
             GetWindowTextW(window, title, 256);
-            scan->dialogs.push_back({reinterpret_cast<std::uintptr_t>(window), pid, owner->image, narrow(title),
-                                     narrow(class_name)});
+            NativeDialog dialog{reinterpret_cast<std::uintptr_t>(window), pid, owner->image, narrow(title),
+                                narrow(class_name)};
+            dialog.text = dialog_text(window);
+            RECT rect{};
+            if (GetWindowRect(window, &rect)) dialog.left = rect.left;
+            HWND root = GetAncestor(window, GA_ROOTOWNER);
+            dialog.root_owner = reinterpret_cast<std::uintptr_t>(root ? root : window);
+            if (root && root != window) {
+                wchar_t root_class[64] = {};
+                GetClassNameW(root, root_class, 64);
+                dialog.root_owner_is_session_window = wcscmp(root_class, L"SAP_FRONTEND_SESSION") == 0;
+            }
+            scan->dialogs.push_back(std::move(dialog));
             return TRUE;
         }, reinterpret_cast<LPARAM>(&scan));
         probe.native_dialogs = std::move(scan.dialogs);

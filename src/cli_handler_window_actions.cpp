@@ -37,6 +37,7 @@ Result CommandHandler::handle_send_key(const std::string& key, const std::string
     }
     auto* com_engine = engine_->scripting();
     if (!com_engine) return engine_mismatch("key send");
+    if (auto blocked = action_preconditions(window)) return *blocked;
     if (read_only_) {
         // The target window decides (Enter on a popup may confirm a Save/Delete dialog), and the screen decides
         // F8 (it only runs the report of a selection screen).
@@ -78,6 +79,7 @@ Result CommandHandler::handle_close(int vkey, std::optional<int> connection_id)
     }
     auto* com_engine = engine_->scripting();
     if (!com_engine) return engine_mismatch("popup close");
+    if (auto blocked = action_preconditions("", false)) return *blocked;
 
     Result result = com_engine->close_popup(vkey);
     if (result.status == Result::Status::Success) {
@@ -95,6 +97,9 @@ Result CommandHandler::handle_screen_menu(const std::string& select_path, const 
     }
     auto* com_engine = engine_->scripting();
     if (!com_engine) return engine_mismatch("menu");
+    if (!select_path.empty()) {
+        if (auto blocked = action_preconditions(window.empty() ? "wnd[0]" : window)) return *blocked;
+    }
     if (read_only_ && !select_path.empty()) {
         // Every path segment is checked for commit words, the entry that runs must be proven safe (strict).
         // Normalized like the menu matcher does ('&' accelerators stripped) so 'Sa&ve' cannot slip past.

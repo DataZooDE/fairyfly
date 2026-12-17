@@ -500,3 +500,47 @@ TEST_CASE("command handler: an unknown logon language proves no menu word safe",
     scripting.guard.language = sap::GuardLanguage::English;
     CHECK(rig.handler->handle_screen_menu("Goto/Display", "wnd[0]", 0).status == Result::Status::Success);
 }
+
+// ---- blocked sessions and modal popups are refused before the action (2026-12-17) ------------------------------------
+
+TEST_CASE("command handler: an action below an open popup is refused before anything reaches SAP", "[handler][popup]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    scripting.preconditions = Result::fail("POPUP_OPEN", "a modal popup (wnd[1]) is open over wnd[0]");
+
+    const Result click = rig.handler->handle_click("wnd[0]/usr/btnX", 0);
+    CHECK(code_of(click) == "POPUP_OPEN");
+    CHECK(rig.engine->count("click_element") == 0);
+    CHECK(scripting.precondition_checks == std::vector<std::string>{"wnd[0]/usr/btnX popup"});
+
+    CHECK(code_of(rig.handler->handle_send_key("enter", "wnd[0]", 0)) == "POPUP_OPEN");
+    CHECK(code_of(rig.handler->handle_screen_menu("System/Status", "wnd[0]", 0)) == "POPUP_OPEN");
+    CHECK(scripting.calls.empty());
+}
+
+TEST_CASE("command handler: transaction start and popup close check only for blocking dialogs", "[handler][popup]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+
+    CHECK(rig.handler->handle_transaction("SU01", 0).status == Result::Status::Success);
+    CHECK(rig.handler->handle_close(12, 0).status == Result::Status::Success);
+    CHECK(scripting.precondition_checks == std::vector<std::string>{" dialogs", " dialogs"});
+
+    scripting.preconditions = Result::fail("SAP_CONNECTION_BROKEN", "SAP GUI lost the connection");
+    CHECK(code_of(rig.handler->handle_transaction("SU01", 0)) == "SAP_CONNECTION_BROKEN");
+    CHECK(rig.engine->count("execute_transaction SU01") == 1);   // only the first call ran
+}
+
+TEST_CASE("command handler: listing a menu never asks for the action checks", "[handler][popup]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    scripting.preconditions = Result::fail("POPUP_OPEN", "popup");
+    CHECK(rig.handler->handle_screen_menu("", "wnd[0]", 0).status == Result::Status::Success);
+    CHECK(scripting.precondition_checks.empty());
+}

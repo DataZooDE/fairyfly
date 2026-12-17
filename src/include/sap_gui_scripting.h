@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace fairyfly {
@@ -37,6 +38,11 @@ public:
     /// What the read-only guard needs to know about the attached screen: logon language, selection screen,
     /// display-only title, and the guard mode (read_only_guard.h). Never throws.
     virtual sap::GuardContext read_guard_context() const = 0;
+    /// Before an action on `target` (an element id or window; "" = the active window): a native SAP GUI dialog that
+    /// blocks the session (SAP_CONNECTION_BROKEN, SAP_GUI_SECURITY_PROMPT, SAP_GUI_DIALOG_BLOCKING) and, with
+    /// popup_check, a target below an open modal popup (POPUP_OPEN). The error to return instead of acting, or
+    /// nullopt. Never throws (facts it cannot read do not refuse).
+    virtual std::optional<Result> check_action_preconditions(const std::string& target, bool popup_check) const = 0;
     virtual nlohmann::json detect_modal_dialog() const = 0;
     /// activate_tab: select the inactive tab page the element lives on (and restore the previous one afterwards).
     virtual Result read_field(const ElementId& element, bool activate_tab) = 0;
