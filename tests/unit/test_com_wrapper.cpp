@@ -931,15 +931,24 @@ TEST_CASE("Read-only guard judges a synthetic toolbar button by its tooltip and 
                                {L"XYZ", L"Delete", L""}};
     auto shell = ComGuiElement::create(IDispatchPtr(dispatch, true));
 
+    // the deny-list rules (--guard legacy)
+    fairyfly::sap::GuardContext legacy;
+    legacy.mode = fairyfly::sap::GuardMode::Legacy;
     std::string text, tooltip;
-    CHECK(read_only_toolbar_button_rule(*shell, "REL", "wnd[0]/usr/shell/btn_REL", text, tooltip) == "word:release");
+    CHECK(read_only_toolbar_button_rule(*shell, "REL", "wnd[0]/usr/shell/btn_REL", text, tooltip, legacy) == "word:release");
     CHECK(tooltip == "Release job");
-    CHECK(read_only_toolbar_button_rule(*shell, "LOG", "wnd[0]/usr/shell/btn_LOG", text, tooltip).empty());
+    CHECK(read_only_toolbar_button_rule(*shell, "LOG", "wnd[0]/usr/shell/btn_LOG", text, tooltip, legacy).empty());
     CHECK(tooltip == "Job log");
-    CHECK(read_only_toolbar_button_rule(*shell, "XYZ", "wnd[0]/usr/shell/btn_XYZ", text, tooltip) == "word:delete");
+    CHECK(read_only_toolbar_button_rule(*shell, "XYZ", "wnd[0]/usr/shell/btn_XYZ", text, tooltip, legacy) == "word:delete");
     // Unknown button: lookup fails, id rules alone decide (innocuous id passes, guarded id is refused).
-    CHECK(read_only_toolbar_button_rule(*shell, "NOPE", "wnd[0]/usr/shell/btn_NOPE", text, tooltip).empty());
-    CHECK(read_only_toolbar_button_rule(*shell, "NOPE", "wnd[0]/usr/shell/btn_&DELETE", text, tooltip) == "id:&delete");
+    CHECK(read_only_toolbar_button_rule(*shell, "NOPE", "wnd[0]/usr/shell/btn_NOPE", text, tooltip, legacy).empty());
+    CHECK(read_only_toolbar_button_rule(*shell, "NOPE", "wnd[0]/usr/shell/btn_&DELETE", text, tooltip, legacy) == "id:&delete");
+
+    // fail closed (the default): a button nothing proves safe is refused, commit words still win
+    const fairyfly::sap::GuardContext strict;
+    CHECK(read_only_toolbar_button_rule(*shell, "NOPE", "wnd[0]/usr/shell/btn_NOPE", text, tooltip, strict)
+              .rfind("unclassified:", 0) == 0);
+    CHECK(read_only_toolbar_button_rule(*shell, "XYZ", "wnd[0]/usr/shell/btn_XYZ", text, tooltip, strict) == "word:delete");
 }
 
 TEST_CASE("send-key rejects an unknown key with INVALID_VKEY", "[cli][send-key]") {

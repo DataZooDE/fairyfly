@@ -71,6 +71,13 @@ void CommandHandler::describe_element(const std::string& element_id, std::string
         auto element = session->find_element_by_id(full_path);
         if (!element) return;
         try { type = element->get_type(); } catch (const std::exception&) {}
+        if (type == "GuiLabel") {
+            // a click on a hotspot or list label selects it with F2 (AT LINE-SELECTION): the guard judges an action
+            bool hotspot = false;
+            try { hotspot = element->get_property_bool(L"IsHotspot") || element->get_property_bool(L"IsListElement"); }
+            catch (const std::exception&) {}
+            if (hotspot) type = "GuiLabelHotspot";
+        }
         // Never read the text of input elements (a GuiPasswordField holds a secret): the guard
         // ignores their text anyway and the refusal must not be able to echo it.
         const bool input_type = type == "GuiPasswordField" || type == "GuiTextField" ||
@@ -86,9 +93,29 @@ void CommandHandler::describe_element(const std::string& element_id, std::string
     }
 }
 
+std::optional<Result> CommandHandler::action_preconditions(const std::string& target, bool popup_check)
+{
+    const auto* scripting = engine_->scripting();
+    if (!scripting) return std::nullopt;
+    auto blocked = scripting->check_action_preconditions(target, popup_check);
+    // the active window could not be read: under --read-only the guard cannot know which window it judges, so the
+    // action is refused; in write mode it runs as before
+    if (blocked && !read_only_ && blocked->error.value("code", std::string()) == "POPUP_STATE_UNKNOWN") return std::nullopt;
+    return blocked;
+}
+
+sap::GuardContext CommandHandler::guard_context()
+{
+    if (const auto* scripting = engine_->scripting()) return scripting->read_guard_context();
+    sap::GuardContext context;
+    context.mode = sap::guard_mode();
+    return context;
+}
+
 std::optional<Result> CommandHandler::guard_element(const std::string& element_id)
 {
     if (!read_only_) return std::nullopt;
+    const sap::GuardContext context = guard_context();
     std::string type, text, tooltip;
     std::string rule;
     const auto btn_pos = element_id.rfind("/btn_");
@@ -104,7 +131,7 @@ std::optional<Result> CommandHandler::guard_element(const std::string& element_i
                 auto shell = session->find_element_by_id(toolbar_path);
                 if (shell) {
                     rule = sap::read_only_toolbar_button_rule(*shell, element_id.substr(btn_pos + 5),
-                                                              element_id, text, tooltip);
+                                                              element_id, text, tooltip, context);
                     if (rule.empty()) return std::nullopt;
                     return sap::make_read_only_refusal(element_id, type, text, tooltip, rule);
                 }
@@ -122,7 +149,7 @@ std::optional<Result> CommandHandler::guard_element(const std::string& element_i
     } catch (const std::exception& e) {
         spdlog::debug("Read-only guard could not resolve the active window for {}: {}", element_id, e.what());
     }
-    rule = sap::matched_read_only_rule(type, text, tooltip, judged_id);
+    rule = sap::matched_read_only_rule(type, text, tooltip, judged_id, context);
     if (rule.empty()) return std::nullopt;
     return sap::make_read_only_refusal(element_id, type, text, tooltip, rule);
 }
@@ -1235,6 +1262,7 @@ Result CommandHandler::handle_transaction(const std::string& tcode, std::optiona
     if (conn_result.status != ResultT<Connection>::Status::Success) {
         return result_from_error(conn_result);
     }
+    if (auto blocked = action_preconditions("", false)) return *blocked;
 
     spdlog::info("Executing transaction: {} on connection {}", tcode, conn_result.value.id);
 
@@ -1402,6 +1430,7 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
     if (conn_result.status != ResultT<Connection>::Status::Success) {
         return result_from_error(conn_result);
     }
+    if (auto blocked = action_preconditions(element_id)) return *blocked;
 
     ElementId elem(element_id);
     if (!elem.is_valid()) {
@@ -1419,7 +1448,7 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
         if (node_key.empty()) {
             if (auto refusal = guard_element(element_id)) return *refusal;
         } else if (tree_action == "contextmenu") {
-            const auto rule = sap::matched_read_only_rule("GuiMenu", menu_item, "", element_id);
+            const auto rule = sap::matched_read_only_rule("GuiMenu", menu_item, "", element_id, guard_context());
             if (!rule.empty())
                 return sap::make_read_only_refusal(element_id, "GuiMenu", menu_item, "", rule);
         }
@@ -1445,7 +1474,8 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
         } catch (const std::exception& e) {
             spdlog::debug("Read-only guard could not read the double-click target: {}", e.what());
         }
-        const auto rule = sap::read_only_doubleclick_rule(type, text, tooltip, element_id, target_text);
+        const auto rule = sap::read_only_doubleclick_rule(type, text, tooltip, element_id, target_text,
+                                                          guard_context());
         if (!rule.empty()) return sap::make_read_only_refusal(element_id, type, target_text, tooltip, rule);
     }
 
@@ -1522,6 +1552,7 @@ Result CommandHandler::handle_press_f4(const std::string& element_id, std::optio
     if (conn_result.status != ResultT<Connection>::Status::Success) {
         return result_from_error(conn_result);
     }
+    if (auto blocked = action_preconditions(element_id)) return *blocked;
 
     ElementId elem(element_id);
     if (!elem.is_valid()) {
@@ -1559,6 +1590,7 @@ Result CommandHandler::handle_fill(const std::string& element_id, const std::str
     if (conn_result.status != ResultT<Connection>::Status::Success) {
         return result_from_error(conn_result);
     }
+    if (auto blocked = action_preconditions(element_id)) return *blocked;
 
     ElementId elem(element_id);
     if (!elem.is_valid()) {

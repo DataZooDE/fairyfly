@@ -14,6 +14,7 @@ using EnvLookup = std::function<std::string(const char*)>;
 
 namespace env {
 inline constexpr const char* kReadOnly = "FAIRYFLY_READ_ONLY";          // hard read-only cap (a flag)
+inline constexpr const char* kGuard = "FAIRYFLY_GUARD";                 // read-only guard: strict|legacy
 inline constexpr const char* kAudit = "FAIRYFLY_AUDIT";                 // 0|off|required
 inline constexpr const char* kAuditFile = "FAIRYFLY_AUDIT_FILE";
 inline constexpr const char* kLogLevel = "FFLYLOG_LEVEL";

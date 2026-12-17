@@ -433,3 +433,134 @@ TEST_CASE("Native startup adoption rejects a different attached session before w
     CHECK(rig.engine->count("launch_connection") == 0);
     CHECK(cli::ConnectionManager(rig.dir.path().string()).list_connections().empty());
 }
+
+// ---- the fail-closed read-only guard reads its context from the scripting session (2026-12-17) ---------------------
+
+TEST_CASE("command handler: F8 under --read-only runs only on a selection screen", "[handler][readonly]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    rig.handler->set_read_only(true);
+    scripting.guard.selection_screen = false;   // a list: F8 there may run anything
+    CHECK(code_of(rig.handler->handle_send_key("f8", "", 0)) == "READ_ONLY_REFUSED");
+    CHECK(scripting.calls.empty());
+    scripting.guard.selection_screen = true;    // a report selection screen: F8 runs the report
+    CHECK(rig.handler->handle_send_key("f8", "", 0).status == Result::Status::Success);
+    CHECK(scripting.calls == std::vector<std::string>{"send_key 8 "});
+}
+
+TEST_CASE("command handler: strict guard refuses F7, legacy mode still allows it", "[handler][readonly]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    rig.handler->set_read_only(true);
+    CHECK(code_of(rig.handler->handle_send_key("f7", "", 0)) == "READ_ONLY_REFUSED");
+    CHECK(scripting.calls.empty());
+    // --guard legacy sets the process-wide mode (the early key check reads it); the session's context follows it
+    const auto before = sap::guard_mode();
+    sap::set_guard_mode(sap::GuardMode::Legacy);
+    scripting.guard.mode = sap::GuardMode::Legacy;
+    const bool allowed = rig.handler->handle_send_key("f7", "", 0).status == Result::Status::Success;
+    sap::set_guard_mode(before);
+    CHECK(allowed);
+}
+
+TEST_CASE("command handler: menu select under --read-only judges the path in the logon language", "[handler][readonly]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    rig.handler->set_read_only(true);
+    scripting.guard.language = sap::GuardLanguage::German;
+
+    const Result change = rig.handler->handle_screen_menu("Tabelleneintrag/\xC3\x84ndern", "wnd[0]", 0);
+    CHECK(code_of(change) == "READ_ONLY_REFUSED");
+    CHECK(change.error.value("rule", std::string()).rfind("word:", 0) == 0);
+
+    const Result status = rig.handler->handle_screen_menu("System/Status", "wnd[0]", 0);
+    CHECK(code_of(status) == "READ_ONLY_REFUSED");
+    CHECK(status.error.value("rule", std::string()).rfind("unclassified:", 0) == 0);
+    CHECK(scripting.calls.empty());
+
+    CHECK(rig.handler->handle_screen_menu("Springen/Anzeigen", "wnd[0]", 0).status == Result::Status::Success);
+    CHECK(scripting.calls.size() == 1);
+    CHECK(scripting.calls[0].rfind("select_menu Springen/Anzeigen", 0) == 0);
+}
+
+TEST_CASE("command handler: an unknown logon language proves no menu word safe", "[handler][readonly]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    rig.handler->set_read_only(true);
+    scripting.guard.language = sap::GuardLanguage::Unknown;
+    CHECK(code_of(rig.handler->handle_screen_menu("Goto/Display", "wnd[0]", 0)) == "READ_ONLY_REFUSED");
+    scripting.guard.language = sap::GuardLanguage::English;
+    CHECK(rig.handler->handle_screen_menu("Goto/Display", "wnd[0]", 0).status == Result::Status::Success);
+}
+
+// ---- blocked sessions and modal popups are refused before the action (2026-12-17) ------------------------------------
+
+TEST_CASE("command handler: an action below an open popup is refused before anything reaches SAP", "[handler][popup]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    scripting.preconditions = Result::fail("POPUP_OPEN", "a modal popup (wnd[1]) is open over wnd[0]");
+
+    const Result click = rig.handler->handle_click("wnd[0]/usr/btnX", 0);
+    CHECK(code_of(click) == "POPUP_OPEN");
+    CHECK(rig.engine->count("click_element") == 0);
+    CHECK(scripting.precondition_checks == std::vector<std::string>{"wnd[0]/usr/btnX popup"});
+
+    CHECK(code_of(rig.handler->handle_send_key("enter", "wnd[0]", 0)) == "POPUP_OPEN");
+    CHECK(code_of(rig.handler->handle_screen_menu("System/Status", "wnd[0]", 0)) == "POPUP_OPEN");
+    CHECK(scripting.calls.empty());
+}
+
+// crew round 2 (gateway #408): when SAP GUI cannot say which window is active, the popup check cannot know whether
+// the action lands below a popup. Under --read-only that is refused (the guard judges popups by the active window's
+// title); in write mode the action runs as before.
+TEST_CASE("command handler: an unreadable active window refuses under read-only, runs in write mode", "[handler][popup]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    scripting.preconditions = Result::fail("POPUP_STATE_UNKNOWN", "the active window could not be read");
+
+    CHECK(rig.handler->handle_send_key("f3", "wnd[0]", 0).status == Result::Status::Success);
+    CHECK(rig.handler->handle_click("wnd[0]/usr/btnX", 0).status == Result::Status::Success);
+    CHECK(rig.engine->count("click_element") == 1);
+
+    rig.handler->set_read_only(true);
+    CHECK(code_of(rig.handler->handle_send_key("f3", "wnd[0]", 0)) == "POPUP_STATE_UNKNOWN");
+    CHECK(code_of(rig.handler->handle_click("wnd[0]/usr/btnX", 0)) == "POPUP_STATE_UNKNOWN");
+    CHECK(rig.engine->count("click_element") == 1);   // nothing more reached SAP
+}
+
+TEST_CASE("command handler: transaction start and popup close check only for blocking dialogs", "[handler][popup]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+
+    CHECK(rig.handler->handle_transaction("SU01", 0).status == Result::Status::Success);
+    CHECK(rig.handler->handle_close(12, 0).status == Result::Status::Success);
+    CHECK(scripting.precondition_checks == std::vector<std::string>{" dialogs", " dialogs"});
+
+    scripting.preconditions = Result::fail("SAP_CONNECTION_BROKEN", "SAP GUI lost the connection");
+    CHECK(code_of(rig.handler->handle_transaction("SU01", 0)) == "SAP_CONNECTION_BROKEN");
+    CHECK(rig.engine->count("execute_transaction SU01") == 1);   // only the first call ran
+}
+
+TEST_CASE("command handler: listing a menu never asks for the action checks", "[handler][popup]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    scripting.preconditions = Result::fail("POPUP_OPEN", "popup");
+    CHECK(rig.handler->handle_screen_menu("", "wnd[0]", 0).status == Result::Status::Success);
+    CHECK(scripting.precondition_checks.empty());
+}

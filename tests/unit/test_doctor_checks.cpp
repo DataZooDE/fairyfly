@@ -110,3 +110,29 @@ TEST_CASE("doctor: approval notifications name their AUMID; a Store build outsid
     CHECK(none.message.find("package identity") != std::string::npos);
     CHECK_FALSE(none.remediation.empty());
 }
+
+TEST_CASE("doctor: SAP GUI's native dialogs", "[doctor][dialogs]") {
+    using fairyfly::sap::DialogFacts;
+    auto dialog = [](const std::string& title, const std::string& text, int left = 10) {
+        DialogFacts d;
+        d.title = title;
+        d.text = text;
+        d.left = left;
+        return d;
+    };
+    CHECK(judge_sap_gui_dialogs({}).status == "pass");
+
+    const Check broken = judge_sap_gui_dialogs({dialog("SAP GUI for Windows", "Connection to partner 'a4h:3200' broken")});
+    CHECK(broken.status == "warn");
+    CHECK(broken.code == "SAP_CONNECTION_BROKEN");
+    CHECK(broken.details.find("Connection to partner") != std::string::npos);
+    CHECK_FALSE(broken.remediation.empty());
+
+    // SAP's own popups are #32770 windows too: other dialogs are reported, never a warning
+    const Check other = judge_sap_gui_dialogs({dialog("Information", "Document saved")});
+    CHECK(other.status == "info");
+    CHECK(other.message.find("1") != std::string::npos);
+
+    // parked off-screen
+    CHECK(judge_sap_gui_dialogs({dialog("SAP GUI", "Connection to partner broken", -32000)}).status == "pass");
+}

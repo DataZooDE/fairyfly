@@ -1,4 +1,5 @@
 #pragma once
+#include "include/read_only_guard.h"
 
 #include "core.h"
 #include "command_table.h"
@@ -143,6 +144,12 @@ private:
 
     /// In read-only mode: READ_ONLY_REFUSED result when the element's action changes SAP state.
     std::optional<Result> guard_element(const std::string& element_id);
+    /// The read-only guard's view of the current screen (language, selection screen, display screen); the
+    /// default context (only the mode) when no COM session is attached.
+    sap::GuardContext guard_context();
+    /// Native SAP GUI dialogs that block the session and (popup_check) a target below an open modal popup: the
+    /// error to return instead of acting (SapGuiScripting::check_action_preconditions), or nullopt.
+    std::optional<Result> action_preconditions(const std::string& target, bool popup_check = true);
 
     /// Resolve and validate connection before command execution
     /// \param explicit_conn_id Optional connection ID from --connection flag

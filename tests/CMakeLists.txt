@@ -20,6 +20,7 @@ add_executable(unit_tests
     unit/test_object_tree_diag.cpp
     unit/test_bulk_fault_injection.cpp
     unit/test_read_only_popup_guard.cpp
+    unit/test_read_only_guard_words.cpp
     unit/test_element_error_codes.cpp
     unit/test_object_tree.cpp
     unit/test_screen_reader_bulk.cpp
@@ -49,6 +50,7 @@ add_executable(unit_tests
     unit/test_constants.cpp
     unit/test_sensitive_data.cpp
     unit/test_read_only_guard.cpp
+    unit/test_gui_rules.cpp
     unit/test_sap_identity.cpp
     unit/test_command_handler.cpp
     unit/test_doctor_checks.cpp

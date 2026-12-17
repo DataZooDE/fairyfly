@@ -21,9 +21,13 @@ Result CommandHandler::handle_send_key(const std::string& key, const std::string
 {
     if (auto invalid = sap::check_vkey_argument(key)) return *invalid;
     const auto vkey = sap::parse_vkey(key);
-    // Read-only: allowlist. Enter (0) is judged below once the active window is known.
+    // Read-only: allowlist. Keys no screen makes safe are refused before anything is attached; Enter and F8 are
+    // judged below once the target window and the screen (selection screen or not) are known.
     if (read_only_ && *vkey != 0) {
-        const auto rule = sap::read_only_vkey_rule(*vkey, 0);
+        sap::GuardContext most_permissive;
+        most_permissive.mode = sap::guard_mode();
+        most_permissive.selection_screen = true;
+        const auto rule = sap::read_only_vkey_rule(*vkey, 0, most_permissive);
         if (!rule.empty()) return sap::make_read_only_refusal("vkey:" + key, "Key", key, "", rule);
     }
 
@@ -33,11 +37,13 @@ Result CommandHandler::handle_send_key(const std::string& key, const std::string
     }
     auto* com_engine = engine_->scripting();
     if (!com_engine) return engine_mismatch("key send");
-    if (read_only_ && *vkey == 0) {
-        // The target window decides: Enter on a popup may confirm a Save/Delete dialog.
+    if (auto blocked = action_preconditions(window)) return *blocked;
+    if (read_only_) {
+        // The target window decides (Enter on a popup may confirm a Save/Delete dialog), and the screen decides
+        // F8 (it only runs the report of a selection screen).
         const std::string target = (window.empty() || window == "@active")
             ? engine_->get_active_window_id().id : window;
-        const auto rule = sap::read_only_vkey_rule(0, WindowId(target).get_index());
+        const auto rule = sap::read_only_vkey_rule(*vkey, WindowId(target).get_index(), guard_context());
         if (!rule.empty()) return sap::make_read_only_refusal("vkey:" + key, "Key", key, "", rule);
     }
 
@@ -73,6 +79,7 @@ Result CommandHandler::handle_close(int vkey, std::optional<int> connection_id)
     }
     auto* com_engine = engine_->scripting();
     if (!com_engine) return engine_mismatch("popup close");
+    if (auto blocked = action_preconditions("", false)) return *blocked;
 
     Result result = com_engine->close_popup(vkey);
     if (result.status == Result::Status::Success) {
@@ -84,26 +91,30 @@ Result CommandHandler::handle_close(int vkey, std::optional<int> connection_id)
 Result CommandHandler::handle_screen_menu(const std::string& select_path, const std::string& window,
                                           std::optional<int> connection_id)
 {
-    if (read_only_ && !select_path.empty()) {
-        // Every path segment is a menu label; refuse when any of them names a state-changing action.
-        size_t start = 0;
-        while (start <= select_path.size()) {
-            size_t end = select_path.find('/', start);
-            if (end == std::string::npos) end = select_path.size();
-            // Normalize like the menu matcher does ('&' accelerators stripped) so 'Sa&ve' cannot slip past.
-            const std::string segment = sap::normalize_menu_segment(select_path.substr(start, end - start));
-            const auto rule = sap::matched_read_only_rule("GuiMenu", segment, "", "");
-            if (!rule.empty())
-                return sap::make_read_only_refusal(select_path, "GuiMenu", segment, "", rule);
-            start = end + 1;
-        }
-    }
     auto conn_result = resolve_and_validate_connection(connection_id);
     if (conn_result.status != ResultT<Connection>::Status::Success) {
         return result_from_error(conn_result);
     }
     auto* com_engine = engine_->scripting();
     if (!com_engine) return engine_mismatch("menu");
+    if (!select_path.empty()) {
+        if (auto blocked = action_preconditions(window.empty() ? "wnd[0]" : window)) return *blocked;
+    }
+    if (read_only_ && !select_path.empty()) {
+        // Every path segment is checked for commit words, the entry that runs must be proven safe (strict).
+        // Normalized like the menu matcher does ('&' accelerators stripped) so 'Sa&ve' cannot slip past.
+        std::vector<std::string> segments;
+        size_t start = 0;
+        while (start <= select_path.size()) {
+            size_t end = select_path.find('/', start);
+            if (end == std::string::npos) end = select_path.size();
+            segments.push_back(sap::normalize_menu_segment(select_path.substr(start, end - start)));
+            start = end + 1;
+        }
+        const auto rule = sap::read_only_menu_path_rule(segments, guard_context());
+        if (!rule.empty())
+            return sap::make_read_only_refusal(select_path, "GuiMenu", segments.back(), "", rule);
+    }
 
     // Enumeration never selects; selection only happens for an explicit --select path.
     Result result = select_path.empty() ? com_engine->read_menu(window)
