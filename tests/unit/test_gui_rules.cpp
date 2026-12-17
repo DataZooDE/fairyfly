@@ -8,11 +8,13 @@
 using namespace fairyfly::sap;
 
 namespace {
-DialogFacts dialog(const std::string& title, const std::string& text, int left = 100) {
+/// A dialog owned by one of this session's windows (`owned` false: no owner, or SAP Logon's).
+DialogFacts dialog(const std::string& title, const std::string& text, int left = 100, bool owned = true) {
     DialogFacts d;
     d.title = title;
     d.text = text;
     d.left = left;
+    d.owned_by_this_session = owned;
     return d;
 }
 } // namespace
@@ -99,6 +101,19 @@ TEST_CASE("native dialogs of a session", "[gui_rules][dialogs]") {
     SECTION("an untitled dialog without text still blocks") {
         CHECK(classify_native_dialogs({dialog("", "")}, own, "").verdict == DialogVerdict::Blocking);
     }
+}
+
+TEST_CASE("dialogs this session does not own block it only when they concern it", "[gui_rules][dialogs]") {
+    const std::vector<std::string> own = {"SAP Easy Access"};
+    // SAP Logon's Options box, another connection's error: a healthy session goes on
+    CHECK(classify_native_dialogs({dialog("Options", "Settings", 100, false)}, own, "a4h").verdict == DialogVerdict::None);
+    CHECK(classify_native_dialogs({dialog("SAP GUI for Windows", "Connection to partner 'prd:sapdp00' broken", 100, false)},
+                                  own, "a4h").verdict == DialogVerdict::None);
+    // ... unless it names this connection's host, or it is the process-wide security prompt
+    CHECK(classify_native_dialogs({dialog("SAP GUI for Windows", "Connection to partner 'a4h:sapdp00' broken", 100, false)},
+                                  own, "a4h").verdict == DialogVerdict::ConnectionBroken);
+    CHECK(classify_native_dialogs({dialog("SAP GUI Security", "A script is trying to attach", 100, false)}, own, "a4h")
+              .verdict == DialogVerdict::SecurityPrompt);
 }
 
 TEST_CASE("target window of an element id or window argument", "[gui_rules][popup]") {

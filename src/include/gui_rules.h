@@ -23,6 +23,9 @@ struct DialogFacts {
     int left = 0;       ///< screen x of the left edge; SAP parks hidden dialogs far off-screen (<= -4000)
     /// Its root owner is another SAP GUI session's window: it blocks that session, not this one.
     bool owned_by_other_session = false;
+    /// Its root owner is one of this session's windows. Only these block the session; an unowned dialog counts
+    /// when it names the session's host (broken connection) or is the process-wide SAP GUI Security prompt.
+    bool owned_by_this_session = false;
 };
 
 /// SecurityPrompt: SAP GUI Security asks whether a script may attach (the existing SAP_GUI_SECURITY_PROMPT).
