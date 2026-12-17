@@ -172,6 +172,8 @@ std::vector<std::string> hidden_tree_keys(const std::vector<std::pair<std::strin
     return hidden;
 }
 
+bool is_menu_button_type(const std::string&) { return false; }
+
 bool nothing_changed(const ActionFingerprint& before, const ActionFingerprint& after) {
     if (before.round_trips >= 0 && after.round_trips >= 0 && before.round_trips != after.round_trips) return false;
     if (before.flushes >= 0 && after.flushes >= 0 && before.flushes != after.flushes) return false;
