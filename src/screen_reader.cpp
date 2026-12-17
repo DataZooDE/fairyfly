@@ -1733,11 +1733,9 @@ std::vector<std::string> direct_child_ids(const ComGuiSession& session, const st
     try {
         auto container = session.find_element_by_id(container_id);
         if (!container) return ids;
-        auto children = container->children();
-        const int count = std::min(children.count(), 500);
-        for (int i = 0; i < count; ++i) {
+        for (const auto& child : enumerate_collection(container->children(), 500)) {   // one IEnumVARIANT walk
             try {
-                if (auto child = children.item(i)) ids.push_back(child->get_id());
+                if (child) ids.push_back(child->get_id());
             } catch (const std::exception&) {}
         }
     } catch (const std::exception&) {}
