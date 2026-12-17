@@ -224,12 +224,12 @@ TEST_CASE("an action that changed nothing is recognised", "[tree]") {
         after.expanded = true;
         CHECK_FALSE(nothing_changed(before, after));
     }
-    SECTION("unknown counters compare the rest") {
+    SECTION("unknown counters: the server may have acted, so it never counts as nothing changed") {
         auto a = before; a.round_trips = -1; a.flushes = -1;
         auto b = a;
-        CHECK(nothing_changed(a, b));
-        b.title = "x";
-        CHECK_FALSE(nothing_changed(a, b));
+        CHECK_FALSE(nothing_changed(a, b));   // a retry could repeat an action that ran
+        auto c = before; c.round_trips = -1;  // one counter known and equal is enough
+        CHECK(nothing_changed(c, c));
     }
 }
 
@@ -319,4 +319,13 @@ TEST_CASE("markdown leaves out tree nodes under collapsed folders and counts the
     const auto all = fairyfly::sap::renderers::TreeRenderer::to_markdown(tree, 0);
     CHECK(all.find("Folded away") != std::string::npos);
     CHECK(all.find("collapsed folders") == std::string::npos);
+}
+
+TEST_CASE("only menu buttons open a toolbar menu", "[grid][menu]") {
+    CHECK(is_menu_button_type("Menu"));
+    CHECK(is_menu_button_type("ButtonAndMenu"));
+    CHECK(is_menu_button_type("buttonandmenu"));
+    CHECK_FALSE(is_menu_button_type("Button"));
+    CHECK_FALSE(is_menu_button_type("CheckBox"));
+    CHECK_FALSE(is_menu_button_type(""));
 }

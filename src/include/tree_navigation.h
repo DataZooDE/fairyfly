@@ -92,6 +92,9 @@ struct ActionFingerprint {
     std::optional<bool> expanded;   ///< the node's folder state, when it is a folder
 };
 
+/// A toolbar button type (GetButtonType / GetToolbarButtonType) that opens a menu: Menu or ButtonAndMenu.
+bool is_menu_button_type(const std::string& type);
+
 /// True when nothing observable changed: no round trip or flush to the server, same screen, title, status text and
 /// folder state. A double-click that changed nothing on a column tree is retried on the node's item.
 bool nothing_changed(const ActionFingerprint& before, const ActionFingerprint& after);

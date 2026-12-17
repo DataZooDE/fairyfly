@@ -595,3 +595,19 @@ TEST_CASE("command handler: under --read-only a toolbar menu button is judged by
     CHECK(r.error.value("rule", std::string()).rfind("word:", 0) == 0);
     CHECK(rig.engine->count("press_toolbar_button") == 0);
 }
+
+TEST_CASE("command handler: a toolbar menu entry is judged on its own text, not the button's function code",
+          "[handler][readonly]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    fairyfly::test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    rig.handler->set_read_only(true);
+    scripting.guard.language = sap::GuardLanguage::English;
+    // &MB_VARIANT is a safe function code; "Manage layouts" is not proven safe by anything
+    const Result r = rig.handler->handle_click("wnd[0]/usr/cntlGRID/shellcont/shell/btn_&MB_VARIANT", 0, false, 5000, "",
+                                               "doubleclick", "Manage layouts");
+    CHECK(code_of(r) == "READ_ONLY_REFUSED");
+    CHECK(r.error.value("rule", std::string()).rfind("unclassified:", 0) == 0);
+    CHECK(rig.engine->count("press_toolbar_button") == 0);
+}
