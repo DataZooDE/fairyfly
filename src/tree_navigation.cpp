@@ -172,9 +172,15 @@ std::vector<std::string> hidden_tree_keys(const std::vector<std::pair<std::strin
     return hidden;
 }
 
-bool is_menu_button_type(const std::string&) { return false; }
+bool is_menu_button_type(const std::string& type) {
+    const std::string t = utils::lower_ascii(utils::trim(type));
+    return t == "menu" || t == "buttonandmenu";
+}
 
 bool nothing_changed(const ActionFingerprint& before, const ActionFingerprint& after) {
+    // without a counter the server may have acted unseen: a retry could repeat that action
+    const bool counted = (before.round_trips >= 0 && after.round_trips >= 0) || (before.flushes >= 0 && after.flushes >= 0);
+    if (!counted) return false;
     if (before.round_trips >= 0 && after.round_trips >= 0 && before.round_trips != after.round_trips) return false;
     if (before.flushes >= 0 && after.flushes >= 0 && before.flushes != after.flushes) return false;
     return before.program == after.program && before.screen_number == after.screen_number &&

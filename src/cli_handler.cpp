@@ -2,6 +2,7 @@
 #include "include/com/tree_view.h"
 #include "include/tree_navigation.h"
 #include "include/com/invoke.h"
+#include "include/com/utf8.h"
 #include "include/com/wrapper_helpers.h"
 #include "include/cli_handler.h"
 #include "include/sap_identity.h"
@@ -147,8 +148,9 @@ std::optional<Result> CommandHandler::guard_element(const std::string& element_i
                 const std::string toolbar_path = expand_active(element_id.substr(0, btn_pos));
                 auto shell = session->find_element_by_id(toolbar_path);
                 if (shell) {
+                    // judged with the expanded id: @active/... on a popup is a popup's button
                     rule = sap::read_only_toolbar_button_rule(*shell, element_id.substr(btn_pos + 5),
-                                                              element_id, text, tooltip, context);
+                                                              expand_active(element_id), text, tooltip, context);
                     if (rule.empty()) return std::nullopt;
                     return sap::make_read_only_refusal(element_id, type, text, tooltip, rule);
                 }
@@ -1402,7 +1404,26 @@ Result CommandHandler::press_toolbar_menu(const std::string& toolbar_path, const
     try {
         auto shell = session->find_element_by_id(full_path);
         if (!shell) return Result::fail("ELEMENT_NOT_FOUND", fmt::format("Element not found: {}", full_path));
-        // a menu button (ALV Export, Layout, Views): open its dropdown, then pick the entry by its text
+        // Only a menu button (ALV Export, Layout, Views) opens a dropdown: GuiGridView answers
+        // GetToolbarButtonType, GuiToolbarControl GetButtonType. A plain button is never pressed from here.
+        std::string button_type;
+        for (const wchar_t* method : {L"GetToolbarButtonType", L"GetButtonType"}) {
+            try {
+                const _variant_t type = shell->invoke_checked("press_toolbar_menu", method, DISPATCH_METHOD,
+                                                              [&] { return sap::bstr_arg(button_id); });
+                if (type.vt == VT_BSTR && type.bstrVal) {
+                    button_type = com::bstr_to_utf8(type.bstrVal);
+                    break;
+                }
+            } catch (const std::exception&) {}
+        }
+        if (!button_type.empty() && !sap::is_menu_button_type(button_type))
+            return Result::fail("TOOLBAR_BUTTON_NOT_MENU",
+                                fmt::format("Toolbar button '{}' is a {}, not a menu: click it without menu_item", button_id,
+                                            button_type));
+        if (button_type.empty() && read_only_)   // fail closed: nothing proves the press only opens a menu
+            return sap::make_read_only_refusal(full_path + "/btn_" + button_id, "GuiButton", "", "",
+                                               "unclassified:button type unknown");
         shell->call(L"PressToolbarContextButton", {sap::bstr_arg(button_id)}, "PressToolbarContextButton not available",
                     "PressToolbarContextButton failed");
         session->wait_for_completion(500);
@@ -1415,6 +1436,9 @@ Result CommandHandler::press_toolbar_menu(const std::string& toolbar_path, const
                 catch (const std::exception&) {}
             }
         }
+        if (labels.empty() && read_only_)   // fail closed: the entry that would run cannot be read
+            return sap::make_read_only_refusal(full_path + "/btn_" + button_id, "GuiMenu", wanted, "",
+                                               "unclassified:menu unreadable");
         std::string chosen = wanted;
         if (!labels.empty()) {
             const auto match = sap::match_label(labels, wanted);
@@ -1428,7 +1452,8 @@ Result CommandHandler::press_toolbar_menu(const std::string& toolbar_path, const
         }
         if (read_only_) {
             // the entry that really runs is judged, not the text that was asked for
-            const auto rule = sap::matched_read_only_rule("GuiMenu", chosen, "", full_path + "/btn_" + button_id, guard_context());
+            // judged on its own text: the button's function code proves nothing about its entries
+            const auto rule = sap::matched_read_only_rule("GuiMenu", chosen, "", "", guard_context());
             if (!rule.empty()) return sap::make_read_only_refusal(full_path + "/btn_" + button_id, "GuiMenu", chosen, "", rule);
         }
         shell->call(L"SelectContextMenuItemByText", {sap::bstr_arg(chosen)}, "SelectContextMenuItemByText not available",
@@ -1530,10 +1555,23 @@ Result CommandHandler::click_tree_node(const ElementId& elem, const std::string&
             if (auto again = session->find_element_by_id(full_path)) tree_elem = again;
             if (sap::nothing_changed(before, action_fingerprint(session, *tree_elem, node_key))) {
                 // A column tree may react only to its items (OVA2, SE80 lists): the first column with text, a link by
-                // ClickLink. Same node, so the read-only judgement above still holds.
+                // ClickLink. Under read-only that item's text is judged first (the node text judged above may be empty).
                 const auto columns = as_tree(*tree_elem).get_tree_column_names();
-                const auto item = sap::fallback_item_column(columns, as_tree(*tree_elem).item_texts(node_key, columns, false));
-                if (!item.empty()) {
+                const auto texts = as_tree(*tree_elem).item_texts(node_key, columns, false);
+                const auto item = sap::fallback_item_column(columns, texts);
+                std::string refused;
+                if (!item.empty() && read_only_) {
+                    // the item is clicked like a hotspot: its own text has to prove it safe
+                    std::string item_text;
+                    for (size_t i = 0; i < columns.size() && i < texts.size(); ++i)
+                        if (columns[i] == item) item_text = texts[i];
+                    refused = sap::matched_read_only_rule("GuiLabelHotspot", item_text, "", full_path, guard_context());
+                    if (!refused.empty()) {
+                        result.data["fallback_refused"] = refused;   // the double-click ran; its retry does not
+                        result.data["fallback_item"] = item;
+                    }
+                }
+                if (!item.empty() && refused.empty()) {
                     if (as_tree(*tree_elem).get_item_type(node_key, item) == sap::kTreeItemLink) {
                         as_tree(*tree_elem).click_link(node_key, item);
                         result.data["fallback"] = "click_link";
@@ -1640,33 +1678,29 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
                                      const std::string& column, bool doubleclick, const std::string& tree_path)
 {
     // Tool-call transports may deliver "PROG&lt;SYST&gt;" for the key "PROG<SYST>".
-    const std::string node_key = utils::unescape_html_entities(node_key_raw);
+    std::string node_key = utils::unescape_html_entities(node_key_raw);
     const std::string menu_item = utils::unescape_html_entities(menu_item_raw);
     if (auto invalid = sap::check_doubleclick_options(doubleclick, row, column)) return *invalid;
-    if (!tree_path.empty()) {
-        // "A > B > C": open the folders on the way, then act on the node with the read-only guard as for node_key
-        if (!node_key.empty() || row.has_value() || !column.empty())
-            return Result::fail("INVALID_ARGUMENT", "tree_path names the node itself: give it without node_key, row or column");
-        auto conn_result = resolve_and_validate_connection(connection_id);
-        if (conn_result.status != ResultT<Connection>::Status::Success) return result_from_error(conn_result);
-        if (auto blocked = action_preconditions(element_id)) return *blocked;
-        const Result resolved = resolve_tree_path_key(element_id, utils::unescape_html_entities(tree_path));
-        if (resolved.status != Result::Status::Success) return resolved;
-        Result acted = handle_click(element_id, connection_id, wait_for_window, timeout_ms,
-                                    resolved.data.value("node_key", std::string()), tree_action, menu_item_raw,
-                                    std::nullopt, "", false, "");
-        if (acted.status == Result::Status::Success) {
-            acted.data["tree_path"] = resolved.data["tree_path"];
-            acted.data["walked_keys"] = resolved.data["walked_keys"];
-        }
-        return acted;
-    }
+    if (!tree_path.empty() && (!node_key.empty() || row.has_value() || !column.empty() || doubleclick))
+        return Result::fail("INVALID_ARGUMENT", "tree_path names the node itself: give it without node_key, row or column");
     // Resolve and validate connection
     auto conn_result = resolve_and_validate_connection(connection_id);
     if (conn_result.status != ResultT<Connection>::Status::Success) {
         return result_from_error(conn_result);
     }
     if (auto blocked = action_preconditions(element_id)) return *blocked;
+
+    // "A > B > C": open the folders on the way; the node found then goes through everything a node_key does,
+    // the read-only guard included
+    json tree_walk;
+    if (!tree_path.empty()) {
+        const Result resolved = resolve_tree_path_key(element_id, utils::unescape_html_entities(tree_path));
+        if (resolved.status != Result::Status::Success) return resolved;
+        node_key = resolved.data.value("node_key", std::string());
+        if (node_key.empty())
+            return Result::fail("TREE_PATH_NOT_FOUND", fmt::format("Tree path '{}' names no node", tree_path));
+        tree_walk = {{"tree_path", resolved.data["tree_path"]}, {"walked_keys", resolved.data["walked_keys"]}};
+    }
 
     ElementId elem(element_id);
     if (!elem.is_valid()) {
@@ -1682,10 +1716,11 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
     // Read-only guard. Grid row select / double-click and tree select/expand/collapse/doubleclick stay allowed.
     if (read_only_ && !row.has_value() && column.empty()) {
         if (node_key.empty() && is_synthetic_button && !menu_item.empty()) {
-            // a toolbar menu button only opens its dropdown: the entry decides (judged again once resolved)
-            const auto rule = sap::matched_read_only_rule("GuiMenu", menu_item, "", element_id, guard_context());
+            // A toolbar menu button only opens its dropdown: the entry decides, judged on its own text (no id: the
+            // button's function code proves nothing about its entries), and again once resolved
+            const auto rule = sap::matched_read_only_rule("GuiMenu", menu_item, "", "", guard_context());
             if (!rule.empty())
-                return sap::make_read_only_refusal(element_id, "GuiMenu", menu_item, "", rule);
+                return sap::make_read_only_refusal(expand_active(element_id), "GuiMenu", menu_item, "", rule);
         } else if (node_key.empty()) {
             if (auto refusal = guard_element(element_id)) return *refusal;
         } else if (tree_action == "contextmenu") {
@@ -1762,6 +1797,7 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
     // Check if node_key is provided - if so, this is a tree operation
     if (!node_key.empty()) {
         result = click_tree_node(elem, element_id, node_key, tree_action, menu_item, conn_result.value.id);
+        if (result.status == Result::Status::Success && tree_walk.is_object()) result.data.update(tree_walk);
         return confirm_session_after_action(conn_result.value, result);
     }
 
