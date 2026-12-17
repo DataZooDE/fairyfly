@@ -216,6 +216,13 @@ checked for commit words, the entry that runs must be proven safe, and the resol
 `element fill` unless `--allow-fill` is given. Check boxes, radio buttons, tabs, combo boxes, selecting grid rows and
 tree nodes stay allowed: they change the selection, not SAP data.
 
+Exporting a list or grid to a file on this PC runs: the ALV Export menu (`&MB_EXPORT`) with Spreadsheet (`&XXL`),
+Local File (`%PC`) or Download, the classic list's "List > Export > Spreadsheet" and "System > List > Save > Local
+File" (and the German Tabellenkalkulation, Lokale Datei, "Sichern > Lokale Datei"), and the answers of their popups
+when the popup's title is exactly one of Select Spreadsheet, Save As, Save list in file, Export list object to XXL
+(Tabellenkalkulation auswählen, Speichern unter, Liste in Datei sichern): Continue/Weiter, Generate/Generieren,
+Replace/Ersetzen, Extend/Erweitern, OK and Enter. Send, Office and Business Workplace stay refused.
+
 A refusal for something nothing proves safe has the rule `unclassified:<label>`. `--guard legacy` (or
 `FAIRYFLY_GUARD=legacy`) restores the deny list in use before 2026-12-17 (English words only, everything else allowed)
 for now; it will be removed. A double-click can still start an application action that the guard cannot see, so

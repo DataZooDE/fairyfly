@@ -287,12 +287,71 @@ std::string commit_or_shortcut(const std::string& text, const std::string& toolt
 }
 
 // Safe words of a logon language. `selection` adds Execute (it only runs the report of a selection screen).
+std::vector<std::string> content_tokens(const std::string& label) {
+    std::vector<std::string> content;
+    for (const auto& w : tokens(label))
+        if (!is_hint_token(w) && w != "enter") content.push_back(w);
+    return content;
+}
+
+// List export to a local file (ALV Export menu, classic list "Save > Local File"): it writes a file on this PC and
+// changes nothing in SAP. A commit word in the same label still refuses it ("Save to local file and post").
+bool is_export_entry(const std::string& label, GuardLanguage language) {
+    const auto words = content_tokens(label);
+    switch (language) {
+    case GuardLanguage::English:
+        return has(words, "spreadsheet") || has(words, "download") || (has(words, "local") && has(words, "file"));
+    case GuardLanguage::German:
+        return has_de(words, "tabellenkalkulation") || has(words, "download") || has_de(words, "herunterladen") ||
+               (has(words, "lokale") && has(words, "datei"));
+    case GuardLanguage::Unknown:
+        return false;
+    }
+    return false;
+}
+
+// The popups of that export, by their exact title: the format choice and SAP GUI's own file dialog.
+bool is_export_popup(const GuardContext& context) {
+    if (context.popup_title.empty()) return false;
+    const auto words = content_tokens(context.popup_title);
+    auto is = [&](std::initializer_list<const char*> phrase) {
+        if (words.size() != phrase.size()) return false;
+        size_t i = 0;
+        for (const char* w : phrase)
+            if (words[i++] != w) return false;
+        return true;
+    };
+    switch (context.language) {
+    case GuardLanguage::English:
+        return is({"select", "spreadsheet"}) || is({"save", "as"}) || is({"save", "list", "in", "file"}) ||
+               is({"export", "list", "object", "to", "xxl"});
+    case GuardLanguage::German:
+        return is({"tabellenkalkulation", "auswaehlen"}) || is({"speichern", "unter"}) ||
+               is({"liste", "in", "datei", "sichern"});
+    case GuardLanguage::Unknown:
+        return false;
+    }
+    return false;
+}
+
+// The answers of those popups: every word one of them ("Continue (Enter)", "Generieren").
+bool is_export_popup_answer(const std::string& label) {
+    static const char* kAnswers[] = {"continue", "generate", "replace", "extend", "ok",
+                                     "weiter", "generieren", "ersetzen", "erweitern"};
+    const auto words = content_tokens(label);
+    if (words.empty()) return false;
+    for (const auto& w : words)
+        if (std::none_of(std::begin(kAnswers), std::end(kAnswers), [&](const char* a) { return w == a; })) return false;
+    return true;
+}
+
 bool has_safe_word(const std::string& label, GuardLanguage language, bool selection) {
     const auto words = tokens(label);
     if (words.empty()) return false;
     std::vector<std::string> content;
     for (const auto& w : words)
         if (!is_hint_token(w)) content.push_back(w);
+    if (is_export_entry(label, language)) return true;
     switch (language) {
     case GuardLanguage::English: {
         static const char* kSafe[] = {"display", "show", "view", "find", "search", "refresh", "back", "next",
@@ -380,7 +439,9 @@ bool is_safe_function_code(const std::string& code) {
     static const char* kSafe[] = {"&MB_FILTER", "&FILTER", "&FIND", "&FIND_MORE", "&SORT_ASC", "&SORT_DSC",
                                   "&DETAIL", "&MB_SUM", "&SUMC", "&MB_SUBTOT", "&PRINT_BACK_PREVIEW", "&REFRESH",
                                   "&MB_VARIANT", "&LOAD", "&COL0", "&OUP", "&ODN", "&ILT", "&MB_VIEW", "&VIEW",
-                                  "&GRAPH", "&INFO", "&AVE", "&MAXIMUM", "&MINIMUM", "&COUNT"};
+                                  "&GRAPH", "&INFO", "&AVE", "&MAXIMUM", "&MINIMUM", "&COUNT",
+                                  // list export to a local file: the Export menu, Spreadsheet, Local File
+                                  "&MB_EXPORT", "&XXL", "%PC", "&PC"};
     for (const char* s : kSafe)
         if (code == s) return true;
     return false;
@@ -396,8 +457,8 @@ bool vkey_safe_strict(int vkey, int window_index, const GuardContext& context) {
     case 1: case 3: case 4: case 12: case 15: case 71:
     case 80: case 81: case 82: case 83:
         return true;
-    case 0:
-        return window_index <= 0;
+    case 0:   // Enter on a popup confirms it, except the list export's own popups
+        return window_index <= 0 || is_export_popup(context);
     case 8:   // only runs the report; a title that names a commit ("Belege buchen") runs that commit
         return runs_report_only(context) && window_index <= 0;
     default:
@@ -417,12 +478,17 @@ std::string unclassified(const std::string& text, const std::string& tooltip, co
 std::string strict_rule(const std::string& element_type, const std::string& text, const std::string& tooltip,
                         const std::string& element_id, const GuardContext& context) {
     const std::string id = utils::lower_ascii(element_id);
+    const int window = window_index_of(id);
+    // The list export's popups: their own answers write the local file. First, because "Generate" is a commit word
+    // elsewhere and Replace sits on tbar[0]/btn[11], the Save position of a main window.
+    if (window > 0 && element_type == "GuiButton" && is_export_popup(context) &&
+        is_export_popup_answer(!text.empty() ? text : tooltip))
+        return {};
     if (auto r = id_rule(id); !r.empty()) return r;
     if (is_data_type(element_type)) return {};
     if (auto r = commit_or_shortcut(text, tooltip); !r.empty()) return r;
     if (!is_action_type(element_type)) return {};
 
-    const int window = window_index_of(id);
     if (window > 0 && (element_type == "GuiButton" || element_type == "GuiLabelHotspot")) {
         // A popup's answer buttons confirm whatever it asks: only dismissing ones run.
         if (is_standard_popup_cancel(id) || strict_is_safe_popup_label(text) ||
@@ -580,8 +646,15 @@ std::string read_only_menu_path_rule(const std::vector<std::string>& segments, c
         }
         return {};
     }
-    for (const auto& segment : segments) {
-        if (auto r = commit_or_shortcut(segment, ""); !r.empty()) return r;
+    // The classic list exports through "Save > Local File" ("Sichern > Lokale Datei"): a bare Save submenu whose last
+    // entry is the export does not save anything in SAP.
+    const bool exports = is_export_entry(segments.back(), context.language);
+    for (size_t i = 0; i < segments.size(); ++i) {
+        const auto words = content_tokens(segments[i]);
+        const bool save_submenu = words.size() == 1 && (words[0] == "save" || words[0] == "sichern" ||
+                                                        words[0] == "speichern");
+        if (exports && i + 1 < segments.size() && save_submenu) continue;
+        if (auto r = commit_or_shortcut(segments[i], ""); !r.empty()) return r;
     }
     return strict_rule("GuiMenu", segments.back(), "", "", context);
 }

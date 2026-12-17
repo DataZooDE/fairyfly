@@ -2024,6 +2024,13 @@ GuardContext ComAutomationEngine::read_guard_context() const
     context.selection_screen = is_selection_screen(usr_ids);
     context.display_screen = is_display_title(title, context.language);
     context.title = title;
+    try {   // a popup on top: its title names the list export's own dialogs
+        if (const auto active = current_session_->get_active_window()) {
+            if (WindowId(active->get_id()).get_index() > 0) context.popup_title = active->get_title();
+        }
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|popup title unreadable|error={}", e.what());
+    }
     spdlog::debug("read_guard_context|language={}|selection={}|display={}|title={}",
                   static_cast<int>(context.language), context.selection_screen, context.display_screen, title);
     return context;
