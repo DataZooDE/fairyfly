@@ -160,6 +160,14 @@ std::string quoted(const json& value) {
 
 }  // namespace
 
+std::string field_key(const std::string& element_id) {
+    if (element_id.rfind("@active/", 0) == 0) return element_id.substr(8);
+    const auto at = element_id.rfind("wnd[");
+    if (at == std::string::npos) return element_id;
+    const auto slash = element_id.find("]/", at);
+    return slash == std::string::npos ? element_id : element_id.substr(slash + 2);
+}
+
 std::string screen_read_identity(const json& read) {
     if (!read.is_object()) return {};
     const std::string window = window_of(text_of(read, "screen_id"));
@@ -208,7 +216,7 @@ std::optional<json> diff_screen_reads(const json& before, const json& after, con
             continue;
         }
         ++changed;
-        if (own.contains("text") && !filled.count(id)) entry["set_by_sap"] = true;
+        if (own.contains("text") && !filled.count(id) && !filled.count(field_key(id))) entry["set_by_sap"] = true;
         if (own.size() == 1 && own.contains("changeable") && own["changeable"]["to"].is_boolean() &&
             !entry.contains("table") && !entry.contains("nodes")) {
             switched[own["changeable"]["to"].get<bool>()].push_back(id);
@@ -298,7 +306,20 @@ std::string screen_diff_markdown(const json& diff) {
         if (entry.contains("table")) {
             const json& table = entry["table"];
             if (table.contains("replaced")) {
-                oss << ": table replaced (" << table["replaced"].value("rows", json::array()).size() << " rows)";
+                // the cache moves on: the caller sees these rows nowhere else
+                const json& now = table["replaced"];
+                const json columns = now.value("columns", json::array());
+                const json rows = now.value("rows", json::array());
+                oss << ": table replaced (" << rows.size() << " rows from row " << now.value("row_offset", 0) << ")";
+                oss << "\n\n  |";
+                for (const auto& c : columns) oss << " " << (c.is_string() ? c.get<std::string>() : c.dump()) << " |";
+                oss << "\n  |";
+                for (std::size_t i = 0; i < columns.size(); ++i) oss << " --- |";
+                for (const auto& row : rows) {
+                    oss << "\n  |";
+                    for (const auto& cell : row) oss << " " << (cell.is_string() ? cell.get<std::string>() : cell.dump()) << " |";
+                }
+                oss << "\n";
             }
             const json rows_changed = table.value("rows_changed", json::array());
             for (const auto& row : rows_changed) {
@@ -316,7 +337,15 @@ std::string screen_diff_markdown(const json& diff) {
             const json nodes_changed = nodes.value("changed", json::array());
             const json nodes_added = nodes.value("added", json::array());
             const json nodes_removed = nodes.value("removed", json::array());
-            for (const auto& node : nodes_changed) oss << "\n  - node `" << text_of(node, "key") << "` changed";
+            for (const auto& node : nodes_changed) {
+                oss << "\n  - node `" << text_of(node, "key") << "`";
+                const json node_changes = node.value("changes", json::object());
+                bool first_change = true;
+                for (const auto& [key, change] : node_changes.items()) {
+                    oss << (first_change ? ": " : "; ") << key << " " << quoted(change["from"]) << " -> " << quoted(change["to"]);
+                    first_change = false;
+                }
+            }
             for (const auto& node : nodes_added)
                 oss << "\n  - node `" << text_of(node, "key") << "` added: " << text_of(node, "text");
             for (const auto& key : nodes_removed) oss << "\n  - node `" << key.dump() << "` removed";
@@ -326,25 +355,29 @@ std::string screen_diff_markdown(const json& diff) {
     return oss.str();
 }
 
-ScreenReadCache::ScreenReadCache(std::size_t reads_per_scope, std::size_t max_scopes, std::chrono::seconds,
-                                 Clock)
-    : reads_per_scope_(std::max<std::size_t>(reads_per_scope, 1)), max_scopes_(std::max<std::size_t>(max_scopes, 1)) {}
+ScreenReadCache::ScreenReadCache(std::size_t reads_per_scope, std::size_t max_scopes, std::chrono::seconds max_age,
+                                 Clock clock)
+    : reads_per_scope_(std::max<std::size_t>(reads_per_scope, 1)), max_scopes_(std::max<std::size_t>(max_scopes, 1)),
+      max_age_(max_age), clock_(clock ? std::move(clock) : Clock([] {
+          return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch());
+      })) {}
 
 json ScreenReadCache::answer(const std::string& scope, const std::string& options, const json& read, bool changes_only) {
     const std::string key = scope + "\n" + options;
     const std::string identity = screen_read_identity(read);
     std::lock_guard lock(mutex_);
 
+    const auto now = clock_();
     std::optional<json> previous;
     auto& reads = reads_[key];
     if (!identity.empty()) {
         for (auto it = reads.rbegin(); it != reads.rend(); ++it)
-            if (screen_read_identity(*it) == identity) {
-                previous = *it;
+            if (now - it->at <= max_age_ && screen_read_identity(it->read) == identity) {
+                previous = it->read;
                 break;
             }
     }
-    reads.push_back(read);
+    reads.push_back(Remembered{now, read});
     while (reads.size() > reads_per_scope_) reads.pop_front();
     order_.remove(key);
     order_.push_front(key);
@@ -353,8 +386,9 @@ json ScreenReadCache::answer(const std::string& scope, const std::string& option
         order_.pop_back();
     }
 
+    // the caller's fills since a read of this screen: used up by the diff against that read, kept until then
     std::set<std::string> filled;
-    if (const auto f = filled_.find(scope); f != filled_.end()) {
+    if (const auto f = filled_.find(scope); previous && f != filled_.end()) {
         filled = std::move(f->second);
         filled_.erase(f);
     }
@@ -367,7 +401,7 @@ void ScreenReadCache::note_filled(const std::string& scope, const std::vector<st
     std::lock_guard lock(mutex_);
     auto& filled = filled_[scope];
     for (const auto& id : ids)
-        if (filled.size() < 1000) filled.insert(id);
+        if (filled.size() < 1000) filled.insert(field_key(id));
     if (filled_.size() > max_scopes_ * 4) filled_.erase(filled_.begin());
 }
 
