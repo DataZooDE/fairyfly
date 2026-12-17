@@ -5,6 +5,7 @@
 #include "include/formatters/compact_json.h"
 #include "include/formatters/screen_markdown_formatter.h"
 #include "include/formatters/toon_encoder.h"
+#include "include/screen_diff.h"
 
 #include <sstream>
 #include <string>
@@ -39,7 +40,8 @@ json document(const Result& result, bool verbose_errors, Render render) {
     json output = result.to_json();
     if (render == Render::ScreenRead && output.value("status", "") == "success") {
         auto data = output.find("data");
-        if (data != output.end() && data->is_object() && data->value("compact", false) == true)
+        if (data != output.end() && data->is_object() && data->value("compact", false) == true &&
+            data->value("changes_only", false) != true)   // a diff has no hierarchy to compact
             *data = formatters::compact_screen_json(*data);
     }
     if (!verbose_errors && output.contains("error") && output["error"].contains("suggestions")) output["error"].erase("suggestions");
@@ -69,7 +71,8 @@ std::string screen_find_markdown(const json& data) {
 std::string screen_read_markdown(const json& response) {
     std::ostringstream oss;
     const json& data = response["data"];
-    oss << ScreenMarkdownFormatter::format(data, data.value("compact", false));
+    if (data.is_object() && data.value("changes_only", false) == true) oss << sap::screen_diff_markdown(data);
+    else oss << ScreenMarkdownFormatter::format(data, data.value("compact", false));
     if (response.contains("metadata") && response["metadata"].is_object() && response["metadata"].contains("duration_ms"))
         oss << "\n_Read time: " << response["metadata"]["duration_ms"].get<int>() << "ms_\n";
     return oss.str();

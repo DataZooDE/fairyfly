@@ -152,7 +152,7 @@ Annotations are hints for MCP clients (Gemini Enterprise asks the user before ev
 | `gui_session_launch` | Open a SAP Logon entry, optionally log on | `name`, `login`, `credential`, `multiple_logon`, `allow_sapshcut` | allowed; `multiple_logon=end` refused | D |
 | `gui_session_login` | Log on with the Credential Manager entry | `connection`, `credential`, `multiple_logon` | allowed; `multiple_logon=end` refused | D |
 | `gui_transaction_start` | Run a transaction code (`/nSM37`, `/n`) | `code` | allowed | RO (navigation; T-code allowlists still apply) |
-| `gui_screen_read` | Read the screen (Markdown or JSON); the header names `system`, `client`, `user` (empty before logon) and `transaction` | `tab`, `no_tabs`, `only` (`buttons`, `fields`, `editable`, `f4_fields`, `tables`), `text_contains`, `id_contains`, `type`, `max_rows`, `offset`, `compact` (default true, false with `only=editable`; leaves out grid columns empty in every returned row, named in `hidden_empty_columns`), `format`, `projection` (`full` or `refs` with `only=editable`; with `text_contains` the result lists `tabs_searched` / `tabs_skipped` and a `text_filter_note` when a tab was not searched or nothing matched; `only=fields`/`editable` list changeable fields and report the read-only ones they dropped under `suppressed.read_only_fields`) | allowed | RO |
+| `gui_screen_read` | Read the screen (Markdown or JSON); the header names `system`, `client`, `user` (empty before logon) and `transaction` | `tab`, `no_tabs`, `only` (`buttons`, `fields`, `editable`, `f4_fields`, `tables`), `text_contains`, `id_contains`, `type`, `max_rows`, `offset`, `compact` (default true, false with `only=editable`; leaves out grid columns empty in every returned row, named in `hidden_empty_columns`), `format`, `changes_only` (default true: a repeated read of the same screen with the same options answers only the changes; see "Screen changes" below), `projection` (`full` or `refs` with `only=editable`; with `text_contains` the result lists `tabs_searched` / `tabs_skipped` and a `text_filter_note` when a tab was not searched or nothing matched; `only=fields`/`editable` list changeable fields and report the read-only ones they dropped under `suppressed.read_only_fields`) | allowed | RO |
 | `gui_screen_find` | Find controls by id/name/visible text/type (buttons, tabs and checkboxes also return `tooltip`; `text_contains` matches the text or the tooltip) | `id_contains`, `name_contains`, `text_contains`, `type`, `limit` | allowed | RO |
 | `gui_element_get` | One element's properties/value (`list_nodes` for trees; buttons/tabs/checkboxes add `tooltip`; `ELEMENT_ON_INACTIVE_TAB` for an element on a tab that is not selected, `activate_tab` selects it for the read and restores the previous tab) | `element`, `list_nodes`, `activate_tab` | allowed | RO |
 | `gui_menu_list` | List the menu bar tree | `window` | allowed | RO |
@@ -406,6 +406,30 @@ Cancellation after session selection reports the saved connection so the client 
 - Key names (`gui_key_send`, shared with `fairyfly key send`): `enter` (0), `f1`..`f12` (1-12), `shift+f1`..`shift+f12` (13-24), `pageup` (81, also `pgup`, `page_up`), `pagedown` (82, `pgdn`, `page_down`), `pagetop` (80, `ctrl+pageup`), `pagebottom` (83, `ctrl+pagedown`) or a raw VKey number 0-99. Case, blanks, `_` and `-` are ignored. SAP GUI scripting has no VKeys for the arrow keys or Tab, so they are not available. An unknown name is rejected with the supported names (`INVALID_VKEY` from the command; `INVALID_ARGUMENT` when a token's key policy checks it first; never `TCODE_DENIED`); a known key that a T-code allowlist forbids is `TCODE_DENIED` with the list of allowed spellings.
 - Tree node keys and escaping: `node_key` and `menu_item` of `gui_element_click` and the `path` of `gui_menu_select` are HTML-unescaped (`&lt; &gt; &amp; &quot; &#39;`, one pass) before use, because tool-call transports sometimes deliver `PROG&lt;SYST&gt;` for the key `PROG<SYST>`; the CLI `element click --node-key/--menu-item` does the same. `tree_action select` only marks a node (it does not refresh data in other controls, such as the grid next to the tree in STRUST); `doubleclick` (the default) activates it.
 - Element aliases: `gui_element_click`, `gui_element_get`, `gui_element_f4` and `gui_element_fill` accept `id` and `element_id` as aliases of `element` (none of the three is schema-required any more; giving none is INVALID_ARGUMENT, giving two different values too). The T-code allowlist check against typing into the command field looks at all three spellings.
+
+### Screen changes
+
+A repeated `gui_screen_read` of the same screen answers only what changed since the caller's previous read (since
+2026-12-17; `changes_only`, default true). The server keeps the last three reads per caller (token principal), SAP
+connection and read options, in memory only. "The same screen" means the same window (`wnd[N]`), transaction, title,
+program and screen number, and for a popup the same main screen under it. A screen seen again after a popup closed is
+diffed against its read from before the popup.
+
+The answer keeps the read's header (title, transaction, `connection_id`, `main_screen`, ...) and replaces the elements
+with `changes_only: true`, `diff` counts (`changed`, `added`, `removed`, `unchanged`) and `changes`:
+
+- `{"op": "~", "id", "type", "label", "changes": {"text": {"from", "to"}}}`; a value the caller did not fill with
+  `gui_element_fill` since the previous read is marked `set_by_sap: true` (fills inside `gui_batch` are not tracked);
+- grids: `table` with `rows_changed` (`row` and the changed `cells` by column), `rows_added`, `rows_removed`, or
+  `replaced` with the whole table for a new page, other columns or mostly changed rows;
+- trees: `nodes` with `changed`, `added` and `removed` node keys;
+- `{"op": "+", "id", "element"}` and `{"op": "-", "id"}`;
+- four or more fields that only switched between editable and read-only become one entry `{"op": "~", "changeable",
+  "ids"}`.
+
+The first read, a new screen, other read options and a read where more than 60% of the elements changed are answered
+whole. `changes_only=false` always answers the whole screen; a client that lost its earlier read (context
+compaction) should pass it. `projection=refs` reads are never diffed. Markdown output renders one line per change.
 
 ## Troubleshooting
 

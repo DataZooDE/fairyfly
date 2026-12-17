@@ -88,6 +88,10 @@ token that allows selection input
 - "Show me the logon data and roles of user JDOE in SU01."
 - "Fill in the selection screen of report ZSALES for company code 1000 and give me the totals."
 
+The agent works with SAP GUI the way a person does: it walks trees by their texts ("Sales > Orders"), opens grid
+toolbar menus such as Export, notices a dropped connection or a popup in the way, and after the first read of a screen
+gets only what changed, which keeps long sessions small.
+
 The same operations are available as commands for scripts and scheduled jobs.
 
 ## Quick start

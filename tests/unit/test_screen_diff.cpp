@@ -33,7 +33,8 @@ json& element(json& read, int i) { return read["elements"][i]; }
 const json* change_for(const json& diff, const std::string& id) {
     for (const auto& c : diff["changes"])
         if (c.value("id", "") == id) return &c;
-    return nullptr;
+    static const json missing = {{"op", "missing"}, {"element", json::object()}, {"table", json::object()}, {"nodes", json::object()}};
+    return &missing;   // never null: a missing change fails the CHECK instead of crashing
 }
 
 }  // namespace
@@ -74,7 +75,7 @@ TEST_CASE("diff: changed, added and removed elements by id", "[screen_diff]") {
     CHECK((*diff)["diff"]["unchanged"] == 8);
 
     const json* changed = change_for(*diff, "wnd[0]/usr/txtF2");
-    REQUIRE(changed);
+    REQUIRE((*changed)["op"] != "missing");
     CHECK((*changed)["op"] == "~");
     CHECK((*changed)["changes"]["text"]["from"] == "v2");
     CHECK((*changed)["changes"]["text"]["to"] == "new");
@@ -136,7 +137,9 @@ TEST_CASE("diff: four or more fields that only switched editable fold into one e
 TEST_CASE("diff: grid rows by row number, changed cells only", "[screen_diff]") {
     json grid = {{"id", "wnd[0]/usr/cntlGRID/shellcont/shell"}, {"type", "GuiShell"}, {"subtype", "GridView"},
                  {"table_data", {{"columns", {"VBELN", "NETWR"}}, {"row_offset", 0}, {"total_row_count", 6},
-                                 {"rows", {{"1", "10"}, {"2", "20"}, {"3", "30"}, {"4", "40"}, {"5", "50"}, {"6", "60"}}}}}};
+                                 {"rows", json::array({json::array({"1", "10"}), json::array({"2", "20"}), json::array({"3", "30"}),
+                                                      json::array({"4", "40"}), json::array({"5", "50"}),
+                                                      json::array({"6", "60"})})}}}};
     json before = read_of(4);
     before["elements"].push_back(grid);
     json after = before;
@@ -158,7 +161,7 @@ TEST_CASE("diff: grid rows by row number, changed cells only", "[screen_diff]") 
     }
     SECTION("rows added and removed") {
         json more = before;
-        more["elements"][4]["table_data"]["rows"].push_back({"7", "70"});
+        more["elements"][4]["table_data"]["rows"].push_back(json::array({"7", "70"}));
         diff = diff_screen_reads(before, more, {});
         REQUIRE(diff.has_value());
         CHECK(change_for(*diff, "wnd[0]/usr/cntlGRID/shellcont/shell")->at("table")["rows_added"][0]["row"] == 6);
