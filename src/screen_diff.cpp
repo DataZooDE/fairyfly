@@ -326,7 +326,8 @@ std::string screen_diff_markdown(const json& diff) {
     return oss.str();
 }
 
-ScreenReadCache::ScreenReadCache(std::size_t reads_per_scope, std::size_t max_scopes)
+ScreenReadCache::ScreenReadCache(std::size_t reads_per_scope, std::size_t max_scopes, std::chrono::seconds,
+                                 Clock)
     : reads_per_scope_(std::max<std::size_t>(reads_per_scope, 1)), max_scopes_(std::max<std::size_t>(max_scopes, 1)) {}
 
 json ScreenReadCache::answer(const std::string& scope, const std::string& options, const json& read, bool changes_only) {

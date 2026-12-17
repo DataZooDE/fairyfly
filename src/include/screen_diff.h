@@ -4,7 +4,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cstddef>
+#include <functional>
 #include <deque>
 #include <list>
 #include <map>
@@ -41,7 +43,10 @@ std::string screen_diff_markdown(const nlohmann::json& diff);
 /// The last reads per caller scope (principal + connection) and read options, bounded in both.
 class ScreenReadCache {
 public:
-    explicit ScreenReadCache(std::size_t reads_per_scope = 3, std::size_t max_scopes = 64);
+    using Clock = std::function<std::chrono::seconds()>;
+    /// `max_age`: older reads are not diffed against (a later conversation under the same token reads whole).
+    explicit ScreenReadCache(std::size_t reads_per_scope = 3, std::size_t max_scopes = 64,
+                             std::chrono::seconds max_age = std::chrono::seconds(600), Clock clock = {});
 
     /// Remembers `read` and answers it: with `changes_only` the diff against the latest remembered read of the same
     /// screen (same scope and options), else, or when there is none or too much changed, `read` itself.
