@@ -97,7 +97,11 @@ std::optional<Result> CommandHandler::action_preconditions(const std::string& ta
 {
     const auto* scripting = engine_->scripting();
     if (!scripting) return std::nullopt;
-    return scripting->check_action_preconditions(target, popup_check);
+    auto blocked = scripting->check_action_preconditions(target, popup_check);
+    // the active window could not be read: under --read-only the guard cannot know which window it judges, so the
+    // action is refused; in write mode it runs as before
+    if (blocked && !read_only_ && blocked->error.value("code", std::string()) == "POPUP_STATE_UNKNOWN") return std::nullopt;
+    return blocked;
 }
 
 sap::GuardContext CommandHandler::guard_context()

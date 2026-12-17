@@ -2055,6 +2055,18 @@ std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, con
 }
 } // namespace
 
+namespace {
+// The popup check could not tell which window is active: whether the action lands below a popup is unknown.
+Result popup_state_unknown(const std::string& target, const std::string& why)
+{
+    Result result;
+    result.set_error("POPUP_STATE_UNKNOWN", "Refused under read-only: SAP GUI could not say which window is active (" + why + ").",
+                     json::array({"Read the screen, then try again"}));
+    result.error["target"] = target;
+    return result;
+}
+} // namespace
+
 std::optional<Result> ComAutomationEngine::check_action_preconditions(const std::string& target, bool popup_check) const
 {
     if (!current_session_) return std::nullopt;
@@ -2064,7 +2076,7 @@ std::optional<Result> ComAutomationEngine::check_action_preconditions(const std:
         const int target_index = target_window_index(target);
         if (target_index < 0) return std::nullopt;
         auto active = current_session_->get_active_window();
-        if (!active) return std::nullopt;
+        if (!active) return popup_state_unknown(target, "SAP GUI reports no active window");
         const int active_index = WindowId(active->get_id()).get_index();
         std::string type;
         try { type = active->get_type(); } catch (const std::exception&) {}
@@ -2083,6 +2095,8 @@ std::optional<Result> ComAutomationEngine::check_action_preconditions(const std:
         return result;
     } catch (const std::exception& e) {
         spdlog::debug("check_action_preconditions|failed|error={}", e.what());
+        // the caller decides: refused under --read-only, ignored in write mode (CommandHandler::action_preconditions)
+        if (popup_check && target_window_index(target) >= 0) return popup_state_unknown(target, e.what());
         return std::nullopt;
     }
 }
