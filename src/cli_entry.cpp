@@ -136,19 +136,15 @@ namespace {
         }
     }
 
-    /// --guard strict|legacy: set the process-wide guard mode and export FAIRYFLY_GUARD so MCP session workers
-    /// and other child processes judge the same way. Empty: FAIRYFLY_GUARD or strict decide.
-    void apply_guard_option(const std::string& value) {
+    /// --guard strict|legacy, else FAIRYFLY_GUARD: set the process-wide guard mode and export it so MCP session
+    /// workers and other child processes judge the same way. Neither: strict.
+    void apply_guard_option(const std::string& option) {
+        const std::string value = option.empty() ? config::Environment::process().get(config::env::kGuard) : option;
         if (value.empty()) return;
         const auto mode = sap::parse_guard_mode(value);
-        if (!mode) return;   // CLI11 already refused anything but strict/legacy
+        if (!mode) return;   // CLI11 already refused anything but strict/legacy; an unknown env value stays strict
         sap::set_guard_mode(*mode);
-        const char* name = *mode == sap::GuardMode::Legacy ? "legacy" : "strict";
-#ifdef _WIN32
-        _putenv_s("FAIRYFLY_GUARD", name);
-#else
-        setenv("FAIRYFLY_GUARD", name, 1);
-#endif
+        config::set_process_env(config::env::kGuard, *mode == sap::GuardMode::Legacy ? "legacy" : "strict");
         if (*mode == sap::GuardMode::Legacy)
             spdlog::warn("--guard legacy: the read-only guard uses the old deny list and allows what it cannot classify");
     }

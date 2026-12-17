@@ -458,8 +458,13 @@ TEST_CASE("command handler: strict guard refuses F7, legacy mode still allows it
     rig.handler->set_read_only(true);
     CHECK(code_of(rig.handler->handle_send_key("f7", "", 0)) == "READ_ONLY_REFUSED");
     CHECK(scripting.calls.empty());
+    // --guard legacy sets the process-wide mode (the early key check reads it); the session's context follows it
+    const auto before = sap::guard_mode();
+    sap::set_guard_mode(sap::GuardMode::Legacy);
     scripting.guard.mode = sap::GuardMode::Legacy;
-    CHECK(rig.handler->handle_send_key("f7", "", 0).status == Result::Status::Success);
+    const bool allowed = rig.handler->handle_send_key("f7", "", 0).status == Result::Status::Success;
+    sap::set_guard_mode(before);
+    CHECK(allowed);
 }
 
 TEST_CASE("command handler: menu select under --read-only judges the path in the logon language", "[handler][readonly]") {

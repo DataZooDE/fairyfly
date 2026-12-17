@@ -468,22 +468,6 @@ std::mutex& guard_mode_mutex() {
     return m;
 }
 
-std::string env_value(const char* name) {
-#ifdef _WIN32
-    char* buffer = nullptr;
-    size_t size = 0;
-    std::string value;
-    if (_dupenv_s(&buffer, &size, name) == 0 && buffer != nullptr) {
-        value = buffer;
-        free(buffer);
-    }
-    return value;
-#else
-    const char* v = std::getenv(name);
-    return v ? std::string(v) : std::string();
-#endif
-}
-
 GuardContext default_context() {
     GuardContext c;
     c.mode = guard_mode();
@@ -508,7 +492,7 @@ GuardMode guard_mode() {
         std::lock_guard<std::mutex> lock(guard_mode_mutex());
         if (guard_mode_override()) return *guard_mode_override();
     }
-    return parse_guard_mode(env_value("FAIRYFLY_GUARD")).value_or(GuardMode::Strict);
+    return GuardMode::Strict;   // the CLI sets the mode from --guard or the environment at start (cli_entry)
 }
 
 void set_guard_mode(GuardMode mode) {
