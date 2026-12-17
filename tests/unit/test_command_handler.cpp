@@ -520,6 +520,26 @@ TEST_CASE("command handler: an action below an open popup is refused before anyt
     CHECK(scripting.calls.empty());
 }
 
+// crew round 2 (gateway #408): when SAP GUI cannot say which window is active, the popup check cannot know whether
+// the action lands below a popup. Under --read-only that is refused (the guard judges popups by the active window's
+// title); in write mode the action runs as before.
+TEST_CASE("command handler: an unreadable active window refuses under read-only, runs in write mode", "[handler][popup]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    scripting.preconditions = Result::fail("POPUP_STATE_UNKNOWN", "the active window could not be read");
+
+    CHECK(rig.handler->handle_send_key("f3", "wnd[0]", 0).status == Result::Status::Success);
+    CHECK(rig.handler->handle_click("wnd[0]/usr/btnX", 0).status == Result::Status::Success);
+    CHECK(rig.engine->count("click_element") == 1);
+
+    rig.handler->set_read_only(true);
+    CHECK(code_of(rig.handler->handle_send_key("f3", "wnd[0]", 0)) == "POPUP_STATE_UNKNOWN");
+    CHECK(code_of(rig.handler->handle_click("wnd[0]/usr/btnX", 0)) == "POPUP_STATE_UNKNOWN");
+    CHECK(rig.engine->count("click_element") == 1);   // nothing more reached SAP
+}
+
 TEST_CASE("command handler: transaction start and popup close check only for blocking dialogs", "[handler][popup]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;
