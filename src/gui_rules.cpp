@@ -97,16 +97,21 @@ DialogFinding classify_native_dialogs(const std::vector<DialogFacts>& dialogs,
         const std::string title = lower(trim(d.title));
         if (own.count(title)) continue;                       // one of the session's own SAP windows
         if (title.rfind("sap logon", 0) == 0) continue;       // the SAP Logon window itself
-        if (is_connection_broken_text(d.text, connection_host) ||
-            is_connection_broken_text(d.title, connection_host)) {
+        const bool broken = is_connection_broken_text(d.text, connection_host) ||
+                            is_connection_broken_text(d.title, connection_host);
+        // an unowned dialog (SAP Logon's, another connection's) concerns this session only when it names its host
+        const std::string host = lower(connection_host);
+        const bool names_host = !host.empty() && (lower(d.text).find(host) != std::string::npos ||
+                                                  lower(d.title).find(host) != std::string::npos);
+        if (broken && (d.owned_by_this_session || names_host))
             return DialogFinding{DialogVerdict::ConnectionBroken, d.title, d.text};
-        }
-        if (title == "sap gui security") {
+        if (title == "sap gui security") {   // process-wide: no session owns it
             if (security.verdict == DialogVerdict::None)
                 security = DialogFinding{DialogVerdict::SecurityPrompt, d.title, d.text};
             continue;
         }
-        if (blocking.verdict == DialogVerdict::None) blocking = DialogFinding{DialogVerdict::Blocking, d.title, d.text};
+        if (d.owned_by_this_session && blocking.verdict == DialogVerdict::None)
+            blocking = DialogFinding{DialogVerdict::Blocking, d.title, d.text};
     }
     return security.verdict != DialogVerdict::None ? security : blocking;
 }

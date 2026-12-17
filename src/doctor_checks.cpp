@@ -214,7 +214,10 @@ Check judge_sessions(const nlohmann::json& info) {
 }
 
 Check judge_sap_gui_dialogs(const std::vector<sap::DialogFacts>& dialogs) {
-    const auto finding = sap::classify_native_dialogs(dialogs, {}, "");
+    // the desktop's view: every dialog counts, whichever session owns it
+    auto desktop = dialogs;
+    for (auto& d : desktop) d.owned_by_this_session = true;
+    const auto finding = sap::classify_native_dialogs(desktop, {}, "");
     if (finding.verdict == sap::DialogVerdict::ConnectionBroken) {
         Check c{"sap_gui_dialogs", "warn", "SAP GUI shows a broken connection: '" + finding.title + "'", finding.text,
                 "Close the box in SAP GUI and log on again; actions on that session are refused until then"};

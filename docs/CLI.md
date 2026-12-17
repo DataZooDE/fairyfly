@@ -177,9 +177,10 @@ checks what SAP GUI does not report through scripting:
 - a native SAP GUI dialog (Win32 `#32770` of this logon session's SAP GUI processes, text read with a timeout).
   SAP GUI's "Connection to partner ... broken" / "Verbindung zum Partner ... abgebrochen" box, or a box naming the
   connection's host, gives `SAP_CONNECTION_BROKEN`: scripting keeps answering with the stale screen. SAP GUI
-  Security asking whether a script may attach gives `SAP_GUI_SECURITY_PROMPT`; any other such dialog
-  `SAP_GUI_DIALOG_BLOCKING`. `error.dialog` holds its title and text. Dialogs of another session's window, SAP's own
-  popups and boxes parked off-screen are ignored. `doctor` reports them as the check `sap_gui_dialogs`;
+  Security asking whether a script may attach gives `SAP_GUI_SECURITY_PROMPT`; any other dialog owned by one of this
+  session's windows `SAP_GUI_DIALOG_BLOCKING`. `error.dialog` holds its title and text. Dialogs of other sessions,
+  unowned ones (SAP Logon's) that do not name the session's host, SAP's own popups and boxes parked off-screen are
+  ignored. `doctor` reports every dialog on the desktop as the check `sap_gui_dialogs`;
 - an action addressed to a window below an open modal popup (for example `wnd[0]/...` while `wnd[1]` is open) gives
   `POPUP_OPEN` with `error.popup` (window, title): SAP accepts such an action and silently ignores it. Address the
   popup (`@active/...`) or close it. `transaction start` and `popup close` check only for native dialogs.

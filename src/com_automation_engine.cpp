@@ -2020,6 +2020,8 @@ std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, con
         facts.left = d.left;
         facts.owned_by_other_session = d.root_owner_is_session_window &&
             std::find(handles.begin(), handles.end(), d.root_owner) == handles.end();
+        facts.owned_by_this_session =
+            std::find(handles.begin(), handles.end(), d.root_owner) != handles.end();
         dialogs.push_back(std::move(facts));
     }
     std::string host;
