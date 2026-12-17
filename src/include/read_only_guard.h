@@ -1,11 +1,68 @@
 #pragma once
 
+#include <optional>
 #include <string>
+#include <vector>
 #include "core.h"
 
 namespace fairyfly::sap {
 
 class ComGuiElement;
+
+/// How the read-only guard decides (2026-12-17).
+///   Strict (default): FAIL CLOSED. A button, menu entry, toolbar button or key runs only when it is proven safe:
+///                     a safe key or standard toolbar position, a safe ALV function code, a safe word in the
+///                     session's logon language (EN, DE), or a button of a screen that only displays. Commit words
+///                     (EN and DE) and Save shortcuts in tooltips always refuse.
+///   Legacy          : the deny list before 2026-12-17 (English deny words, everything else allowed). Temporary
+///                     escape hatch: `--guard legacy` or FAIRYFLY_GUARD=legacy.
+enum class GuardMode { Strict, Legacy };
+
+/// "strict" or "legacy" (case-insensitive); nullopt for anything else.
+std::optional<GuardMode> parse_guard_mode(const std::string& value);
+/// The process-wide mode: set_guard_mode() if called, else FAIRYFLY_GUARD, else Strict. An unknown
+/// FAIRYFLY_GUARD value means Strict (fail closed).
+GuardMode guard_mode();
+void set_guard_mode(GuardMode mode);
+
+/// Logon languages with word tables. Unknown: no word proves an action safe.
+enum class GuardLanguage { Unknown, English, German };
+/// From GuiSessionInfo.Language ("EN", "E", "DE", "D", case-insensitive).
+GuardLanguage guard_language_from_sap(const std::string& sap_language);
+
+/// What the guard knows about the screen an action is sent to. The default (unknown language, no selection or
+/// display screen) proves only keys, toolbar positions and function codes safe.
+struct GuardContext {
+    GuardLanguage language = GuardLanguage::Unknown;
+    bool selection_screen = false;   // wnd[0] is a report selection screen: F8 / Execute only runs the report
+    bool display_screen = false;     // wnd[0]'s title says it only displays: its own buttons navigate
+    GuardMode mode = GuardMode::Strict;
+};
+
+/// A selection screen holds parameters or select-options: ids with "%_" (texts, option pushbuttons) or a
+/// "-LOW" field. `usr_ids` are the ids (or names) of the controls under wnd[0]/usr.
+bool is_selection_screen(const std::vector<std::string>& usr_ids);
+/// The window title says the screen only displays ("Display Sales Order", "Kundenauftrag anzeigen") and names
+/// no change, create or edit. Unknown language: false.
+bool is_display_title(const std::string& title, GuardLanguage language);
+
+/// The rule that refuses the action in `context`, or "" when it may run. Rule names:
+///   id:<fragment>          a write function code or the standard Save button in the id
+///   word:<w> / phrase:<p>  a commit word (EN or DE) in the text or tooltip
+///   shortcut:<key>         a Save shortcut named in the tooltip ("(Ctrl+S)", "(Strg+S)", "(F11)")
+///   popup-button:<word>    an answer button of a popup that is not a dismissing one
+///   unclassified:<label>   (strict) an action control nothing proves safe
+std::string matched_read_only_rule(const std::string& element_type, const std::string& text,
+                                   const std::string& tooltip, const std::string& element_id,
+                                   const GuardContext& context);
+
+/// Keys in `context`. Strict allowlist: Enter (0) on the main window, F1, F3, F4, F12, Shift+F3 (15),
+/// Ctrl+F find (71), page keys (80-83); F8 only on a selection screen. Legacy: the list before 2026-12-17.
+std::string read_only_vkey_rule(int vkey, int active_window_index, const GuardContext& context);
+
+/// A menu path: every segment is checked for commit words, the last one (the entry that runs) must also be
+/// proven safe in strict mode. Segments are raw labels (normalized here).
+std::string read_only_menu_path_rule(const std::vector<std::string>& segments, const GuardContext& context);
 
 /// Read-only guard classifiers (--read-only / FAIRYFLY_READ_ONLY=1).
 ///
@@ -32,6 +89,8 @@ class ComGuiElement;
 /// application actions the guard cannot classify; --read-only is a safety net, not a sandbox.
 ///
 /// Returns the name of the first matching rule, or an empty string when allowed.
+/// This overload judges with GuardContext{mode = guard_mode()}: unknown language, so in strict mode only keys,
+/// toolbar positions and function codes prove an action safe. Callers that know the screen pass a context.
 std::string matched_read_only_rule(const std::string& element_type, const std::string& text,
                                    const std::string& tooltip, const std::string& element_id);
 
@@ -48,6 +107,7 @@ bool is_state_changing_action(const std::string& element_type, const std::string
 /// F12 (12), Shift+F3 (15), page keys (raw 80-83), and Enter (0) only when the active window is
 /// the main window (index 0). Enter on a popup (index > 0) may confirm a Save/Delete dialog and
 /// is refused. Returns "" when allowed, otherwise the rule "vkey:<n>". Pure function.
+/// This overload judges with GuardContext{mode = guard_mode()} (strict: F8 refused, no selection screen known).
 std::string read_only_vkey_rule(int vkey, int active_window_index);
 
 /// True when the key is refused even on the main window (Enter counts as allowed here).
@@ -60,13 +120,17 @@ bool is_state_changing_vkey(int vkey);
 std::string read_only_doubleclick_rule(const std::string& element_type, const std::string& element_text,
                                        const std::string& element_tooltip, const std::string& element_id,
                                        const std::string& target_text);
+/// The same in `context`. The addressed cell or node text is content: only commit words refuse it.
+std::string read_only_doubleclick_rule(const std::string& element_type, const std::string& element_text,
+                                       const std::string& element_tooltip, const std::string& element_id,
+                                       const std::string& target_text, const GuardContext& context);
 
 /// Synthetic toolbar button (<shell>/btn_<id>): read the button's text and tooltip through the
 /// toolbar APIs and apply the word rules to them plus the id rules. When the lookup fails the id
 /// rules alone decide (fallback). Returns the matched rule, or "". text/tooltip receive what was read.
 std::string read_only_toolbar_button_rule(const ComGuiElement& shell, const std::string& button_id,
                                           const std::string& element_id, std::string& text,
-                                          std::string& tooltip);
+                                          std::string& tooltip, const GuardContext& context);
 
 /// Lowercase, strip '&' accelerators and collapse whitespace of a menu path segment
 /// (the same normalization the menu matcher applies).

@@ -1,0 +1,344 @@
+// The strict (fail-closed) read-only guard: an action runs only when it is proven safe (2026-12-17).
+#include <catch2/catch_test_macros.hpp>
+#include <string>
+#include <vector>
+#include "include/read_only_guard.h"
+
+using fairyfly::sap::GuardContext;
+using fairyfly::sap::GuardLanguage;
+using fairyfly::sap::GuardMode;
+using fairyfly::sap::guard_language_from_sap;
+using fairyfly::sap::is_display_title;
+using fairyfly::sap::is_selection_screen;
+using fairyfly::sap::matched_read_only_rule;
+using fairyfly::sap::parse_guard_mode;
+using fairyfly::sap::read_only_doubleclick_rule;
+using fairyfly::sap::read_only_menu_path_rule;
+using fairyfly::sap::read_only_vkey_rule;
+
+namespace {
+GuardContext ctx(GuardLanguage lang, bool selection = false, bool display = false,
+                 GuardMode mode = GuardMode::Strict) {
+    GuardContext c;
+    c.language = lang;
+    c.selection_screen = selection;
+    c.display_screen = display;
+    c.mode = mode;
+    return c;
+}
+const GuardContext kEn = ctx(GuardLanguage::English);
+const GuardContext kDe = ctx(GuardLanguage::German);
+const GuardContext kUnknown = ctx(GuardLanguage::Unknown);
+const GuardContext kLegacy = ctx(GuardLanguage::Unknown, false, false, GuardMode::Legacy);
+
+const char* kMainBtn = "/app/con[0]/ses[0]/wnd[0]/usr/btnBUTTON";
+const char* kPopupBtn = "/app/con[0]/ses[0]/wnd[1]/usr/btnBUTTON_1";
+
+std::string button(const std::string& text, const GuardContext& c, const std::string& tooltip = "",
+                   const std::string& id = kMainBtn) {
+    return matched_read_only_rule("GuiButton", text, tooltip, id, c);
+}
+bool allowed(const std::string& text, const GuardContext& c, const std::string& tooltip = "",
+             const std::string& id = kMainBtn) {
+    return button(text, c, tooltip, id).empty();
+}
+std::string toolbar(int n, const GuardContext& c, int bar = 1) {
+    return matched_read_only_rule("GuiButton", "", "",
+                                  "/app/con[0]/ses[0]/wnd[0]/tbar[" + std::to_string(bar) + "]/btn[" +
+                                      std::to_string(n) + "]",
+                                  c);
+}
+} // namespace
+
+TEST_CASE("guard mode and language parsing", "[read_only][strict]") {
+    CHECK(parse_guard_mode("strict") == GuardMode::Strict);
+    CHECK(parse_guard_mode("LEGACY") == GuardMode::Legacy);
+    CHECK(parse_guard_mode("Legacy") == GuardMode::Legacy);
+    CHECK_FALSE(parse_guard_mode("off").has_value());
+    CHECK_FALSE(parse_guard_mode("").has_value());
+
+    CHECK(guard_language_from_sap("EN") == GuardLanguage::English);
+    CHECK(guard_language_from_sap("e") == GuardLanguage::English);
+    CHECK(guard_language_from_sap("DE") == GuardLanguage::German);
+    CHECK(guard_language_from_sap("D") == GuardLanguage::German);
+    CHECK(guard_language_from_sap(" de ") == GuardLanguage::German);
+    CHECK(guard_language_from_sap("FR") == GuardLanguage::Unknown);
+    CHECK(guard_language_from_sap("") == GuardLanguage::Unknown);
+}
+
+TEST_CASE("strict guard refuses buttons nothing proves safe", "[read_only][strict]") {
+    SECTION("unknown labels are refused in every language") {
+        CHECK(button("Pick", kEn) == "unclassified:pick");
+        CHECK(button("Kopf", kDe) == "unclassified:kopf");
+        CHECK_FALSE(allowed("Sales order", kEn));
+        CHECK_FALSE(allowed("Partner", kDe));
+    }
+    SECTION("an icon-only button without tooltip is refused") {
+        CHECK(button("", kEn) == "unclassified:unlabelled");
+    }
+    SECTION("an unknown language proves no word safe") {
+        CHECK_FALSE(allowed("Display", kUnknown));
+        CHECK_FALSE(allowed("Anzeigen", kUnknown));
+        CHECK_FALSE(allowed("Refresh", kUnknown));
+    }
+    SECTION("a word table only counts for its own language") {
+        CHECK_FALSE(allowed("Anzeigen", kEn));
+        CHECK_FALSE(allowed("Display", kDe));
+    }
+    SECTION("menu entries and unknown types need proof like buttons") {
+        CHECK_FALSE(matched_read_only_rule("GuiMenu", "Kopf", "", "wnd[0]/mbar/menu[0]/menu[3]", kDe).empty());
+        CHECK_FALSE(matched_read_only_rule("", "Weird", "", "wnd[0]/usr/xyz", kEn).empty());
+        CHECK(matched_read_only_rule("GuiMenu", "Anzeigen", "", "wnd[0]/mbar/menu[0]/menu[1]", kDe).empty());
+    }
+}
+
+TEST_CASE("strict guard allows safe words of the logon language", "[read_only][strict]") {
+    SECTION("English") {
+        for (const char* label : {"Display", "Find", "Search", "Refresh", "Details", "Detail", "Overview", "Help",
+                                  "Back (F3)", "Next page", "Previous page", "Sort ascending", "Filter",
+                                  "Job log", "Job details", "Spool", "Expand all", "Collapse", "Print preview",
+                                  "&Display", "Show", "Legend", "Documentation"}) {
+            INFO(label);
+            CHECK(allowed(label, kEn));
+        }
+        CHECK(allowed("", kEn, "Display object (Ctrl+F2)"));
+    }
+    SECTION("German, with umlauts in UTF-8 and their ASCII spelling") {
+        for (const char* label : {"Anzeigen", "Suchen", "Finden", "Aktualisieren", "Auffrischen", "Details",
+                                  "\xC3\x9C" "bersicht", "Uebersicht", "Zur\xC3\xBC" "ck", "Zurueck", "Hilfe",
+                                  "Sortieren", "Filter", "N\xC3\xA4" "chste Seite", "Vorige Seite", "Joblog",
+                                  "Spool", "Alle expandieren", "Seitenansicht", "Legende", "Dokumentation",
+                                  "&Anzeigen", "Detailanzeige"}) {
+            INFO(label);
+            CHECK(allowed(label, kDe));
+        }
+        CHECK(allowed("", kDe, "Objekt anzeigen (Strg+F2)"));
+    }
+    SECTION("Close, Print, Export and Copy prove nothing") {
+        CHECK_FALSE(allowed("Close order", kEn));
+        CHECK_FALSE(allowed("Print", kEn));
+        CHECK_FALSE(allowed("Export", kEn));
+        CHECK_FALSE(allowed("Copy", kEn));
+        CHECK_FALSE(allowed("Kopieren", kDe));
+    }
+}
+
+TEST_CASE("commit words refuse in every language and mode", "[read_only][strict]") {
+    SECTION("English commit words") {
+        for (const char* w : {"Save", "Delete", "Release", "Stop", "Post", "Activate", "Lock", "Unlock", "Create",
+                              "Change", "Approve", "Reject", "Reverse", "Book", "Update", "Submit", "Generate"}) {
+            INFO(w);
+            CHECK(button(w, kEn).rfind("word:", 0) == 0);
+            CHECK(button(w, kUnknown).rfind("word:", 0) == 0);
+        }
+    }
+    SECTION("German commit words, with umlauts") {
+        CHECK(button("Sichern", kDe) == "word:sichern");
+        CHECK(button("Speichern", kDe) == "word:speichern");
+        CHECK(button("Buchen", kDe) == "word:buchen");
+        CHECK(button("Verbuchen", kDe) == "word:verbuchen");
+        CHECK(button("L\xC3\xB6" "schen", kDe) == "word:loeschen");
+        CHECK(button("Loeschen", kDe) == "word:loeschen");
+        CHECK(button("Anlegen", kDe) == "word:anlegen");
+        CHECK(button("Erfassen", kDe) == "word:erfassen");
+        CHECK(button("Freigeben", kDe) == "word:freigeben");
+        CHECK(button("Genehmigen", kDe) == "word:genehmigen");
+        CHECK(button("\xC3\x84" "ndern", kDe) == "word:aendern");
+        CHECK(button("Sperren", kDe) == "word:sperren");
+        CHECK(button("Entsperren", kDe) == "word:entsperren");
+        CHECK(button("Stornieren", kDe) == "word:stornieren");
+        CHECK(button("Aktivieren", kDe) == "word:aktivieren");
+        CHECK(button("Ablehnen", kDe) == "word:ablehnen");
+        CHECK(button("Sichern", kEn) == "word:sichern");   // commit words do not depend on the language
+        CHECK(button("Sichern", kUnknown) == "word:sichern");
+    }
+    SECTION("a commit word outweighs a safe word in the same label") {
+        CHECK(button("Sichern und Anzeigen", kDe) == "word:sichern");
+        CHECK(button("Display <-> Change", kEn) == "word:change");
+        CHECK(button("Save and display", kEn) == "word:save");
+        CHECK(button("Anzeigen", kDe, "Buchen") == "word:buchen");
+    }
+    SECTION("layout, view and variant changes are not commits") {
+        CHECK(button("Change Layout...", kEn).rfind("word:", 0) != 0);
+        CHECK(button("Layout \xC3\xA4" "ndern", kDe).rfind("word:", 0) != 0);
+        CHECK(button("Ansicht \xC3\xA4" "ndern", kDe).rfind("word:", 0) != 0);
+        CHECK(button("Variante \xC3\xA4" "ndern", kDe).rfind("word:", 0) != 0);
+    }
+    SECTION("whole words only") {
+        CHECK(allowed("Posting overview", kEn));
+        CHECK(allowed("Buchungs\xC3\xBC" "bersicht", kDe));   // "Buchungsuebersicht" is not "buchen"
+        CHECK(allowed("Stopwatch details", kEn));
+    }
+}
+
+TEST_CASE("Save shortcuts in tooltips refuse", "[read_only][strict]") {
+    CHECK(button("", kEn, "Save (Ctrl+S)") == "word:save");
+    CHECK(button("", kEn, "Store (Ctrl+S)") == "shortcut:ctrl+s");
+    CHECK(button("", kDe, "Ablegen (Strg+S)") == "shortcut:ctrl+s");
+    CHECK(button("", kDe, "Ablegen (Strg + S)") == "shortcut:ctrl+s");
+    CHECK(button("", kEn, "Keep (F11)") == "shortcut:f11");
+    CHECK(button("Anzeigen", kDe, "Anzeigen (Strg+S)") == "shortcut:ctrl+s");
+    CHECK(allowed("", kEn, "Search (Ctrl+F)"));
+    CHECK(allowed("", kEn, "Details (Ctrl+Shift+F1)"));
+}
+
+TEST_CASE("standard toolbar positions and keys are proven safe", "[read_only][strict]") {
+    SECTION("system toolbar") {
+        CHECK(toolbar(0, kUnknown, 0).empty());    // Enter
+        CHECK(toolbar(3, kUnknown, 0).empty());    // Back
+        CHECK(toolbar(12, kUnknown, 0).empty());   // Cancel
+        CHECK(toolbar(15, kUnknown, 0).empty());   // Exit
+        CHECK(toolbar(71, kUnknown, 0).empty());   // Find
+        CHECK(toolbar(80, kUnknown, 0).empty());   // First page
+        CHECK(toolbar(83, kUnknown, 0).empty());   // Last page
+        CHECK(toolbar(11, kUnknown, 0) == "id:tbar[0]/btn[11]");   // Save
+        CHECK_FALSE(toolbar(86, kUnknown, 0).empty());
+    }
+    SECTION("application toolbar positions are function keys") {
+        CHECK(toolbar(8, ctx(GuardLanguage::Unknown, true)).empty());   // Execute on a selection screen
+        CHECK_FALSE(toolbar(8, kUnknown).empty());                        // ... and nowhere else
+        CHECK_FALSE(toolbar(5, kEn).empty());
+        CHECK_FALSE(toolbar(17, kEn).empty());
+        CHECK_FALSE(toolbar(13, kEn).empty());
+    }
+    SECTION("a commit label wins over a safe position") {
+        CHECK(matched_read_only_rule("GuiButton", "Buchen", "", "wnd[0]/tbar[1]/btn[8]",
+                                     ctx(GuardLanguage::German, true)) == "word:buchen");
+    }
+}
+
+TEST_CASE("Execute is safe only on a selection screen", "[read_only][strict]") {
+    const auto sel_en = ctx(GuardLanguage::English, true);
+    const auto sel_de = ctx(GuardLanguage::German, true);
+    CHECK(allowed("Execute", sel_en, "Execute (F8)"));
+    CHECK(allowed("Ausf\xC3\xBC" "hren", sel_de));
+    CHECK_FALSE(allowed("Execute", kEn));
+    CHECK_FALSE(allowed("Ausf\xC3\xBC" "hren", kDe));
+    CHECK(button("Execute in background", sel_en) == "phrase:execute in background");
+    CHECK(button("Im Hintergrund ausf\xC3\xBC" "hren", sel_de) == "phrase:im hintergrund");
+}
+
+TEST_CASE("strict vkeys", "[read_only][strict]") {
+    for (int key : {1, 3, 4, 12, 15, 71, 80, 81, 82, 83}) {
+        INFO("vkey " << key);
+        CHECK(read_only_vkey_rule(key, 0, kUnknown).empty());
+        CHECK(read_only_vkey_rule(key, 1, kUnknown).empty());
+    }
+    for (int key : {2, 5, 6, 7, 9, 11, 13, 14, 16, 20, 21, 86}) {
+        INFO("vkey " << key);
+        CHECK(read_only_vkey_rule(key, 0, kUnknown) == "vkey:" + std::to_string(key));
+    }
+    CHECK(read_only_vkey_rule(8, 0, kUnknown) == "vkey:8");
+    CHECK(read_only_vkey_rule(8, 0, ctx(GuardLanguage::Unknown, true)).empty());
+    CHECK(read_only_vkey_rule(8, 1, ctx(GuardLanguage::Unknown, true)) == "vkey:8");   // F8 on a popup
+    CHECK(read_only_vkey_rule(0, 0, kUnknown).empty());
+    CHECK(read_only_vkey_rule(0, 1, kUnknown) == "vkey:0");
+}
+
+TEST_CASE("popup answers keep their whole-popup rule", "[read_only][strict]") {
+    CHECK(button("Yes", kEn, "", kPopupBtn) == "popup-button:yes");
+    CHECK(button("Ja", kDe, "", kPopupBtn) == "popup-button:ja");
+    CHECK(button("OK", kEn, "", kPopupBtn) == "popup-button:ok");
+    CHECK(button("Display", kEn, "", kPopupBtn) == "popup-button:display");   // an answer, not navigation
+    CHECK(allowed("No", kEn, "", kPopupBtn));
+    CHECK(allowed("Nein", kDe, "", kPopupBtn));
+    CHECK(allowed("Abbrechen", kDe, "", kPopupBtn));
+    CHECK(allowed("", kUnknown, "", "/app/con[0]/ses[0]/wnd[1]/tbar[0]/btn[12]"));
+    CHECK(button("L\xC3\xB6" "schen", kDe, "", kPopupBtn) == "word:loeschen");
+    CHECK_FALSE(allowed("Yes", ctx(GuardLanguage::English, false, true), "", kPopupBtn));   // display screen
+}
+
+TEST_CASE("a display screen's own buttons navigate", "[read_only][strict]") {
+    const auto disp_en = ctx(GuardLanguage::English, false, true);
+    const auto disp_de = ctx(GuardLanguage::German, false, true);
+    CHECK(allowed("Header", disp_en));
+    CHECK(allowed("Kopf", disp_de));
+    CHECK(allowed("", disp_de));                          // icon-only item button on a display screen
+    CHECK(button("Sichern", disp_de) == "word:sichern");  // still never a commit
+    CHECK(button("", disp_en, "Display <-> Change (Ctrl+F1)") == "word:change");
+    CHECK_FALSE(allowed("Header", kEn));
+
+    SECTION("display titles") {
+        CHECK(is_display_title("Display Sales Order: Overview", GuardLanguage::English));
+        CHECK(is_display_title("Kundenauftrag anzeigen: \xC3\x9C" "bersicht", GuardLanguage::German));
+        CHECK(is_display_title("Bestellung 4500000017 anzeigen", GuardLanguage::German));
+        CHECK_FALSE(is_display_title("Change Sales Order: Overview", GuardLanguage::English));
+        CHECK_FALSE(is_display_title("Kundenauftrag \xC3\xA4" "ndern", GuardLanguage::German));
+        CHECK_FALSE(is_display_title("Display and Change Table Entries", GuardLanguage::English));
+        CHECK_FALSE(is_display_title("Anzeigen", GuardLanguage::Unknown));
+        CHECK_FALSE(is_display_title("Display", GuardLanguage::German));
+        CHECK_FALSE(is_display_title("", GuardLanguage::English));
+    }
+}
+
+TEST_CASE("selection screen detection", "[read_only][strict]") {
+    CHECK(is_selection_screen({"wnd[0]/usr/ctxtS_VBELN-LOW", "wnd[0]/usr/ctxtS_VBELN-HIGH"}));
+    CHECK(is_selection_screen({"wnd[0]/usr/txt%_P_MAX_%_APP_%-TEXT", "wnd[0]/usr/txtP_MAX"}));
+    CHECK(is_selection_screen({"/app/con[0]/ses[0]/wnd[0]/usr/btn%_S_DATE_%_APP_%-VALU_PUSH"}));
+    CHECK_FALSE(is_selection_screen({"wnd[0]/usr/ctxtVBAK-AUART", "wnd[0]/usr/ctxtVBAK-VKORG"}));
+    CHECK_FALSE(is_selection_screen({"wnd[0]/usr/txtFLOW"}));   // "-LOW" must be a suffix after a dash
+    CHECK_FALSE(is_selection_screen({}));
+}
+
+TEST_CASE("menu paths", "[read_only][strict]") {
+    using V = std::vector<std::string>;
+    CHECK(read_only_menu_path_rule(V{"Goto", "Display"}, kEn).empty());
+    CHECK(read_only_menu_path_rule(V{"Springen", "&Anzeigen"}, kDe).empty());
+    CHECK(read_only_menu_path_rule(V{"System", "Status"}, kEn) == "unclassified:status");
+    CHECK(read_only_menu_path_rule(V{"Auftrag", "Sichern"}, kDe) == "word:sichern");
+    CHECK(read_only_menu_path_rule(V{"Delete", "Display"}, kEn) == "word:delete");   // any segment's commit word
+    CHECK(read_only_menu_path_rule(V{"Goto", "Display"}, kUnknown) == "unclassified:display");
+    CHECK(read_only_menu_path_rule(V{"Order", "Pick"}, kLegacy).empty());
+    CHECK(read_only_menu_path_rule(V{"Order", "Save"}, kLegacy) == "word:save");
+    CHECK(read_only_menu_path_rule(V{}, kEn).empty());
+}
+
+TEST_CASE("grid toolbar function codes", "[read_only][strict]") {
+    const std::string grid = "wnd[0]/usr/cntlGRID/shellcont/shell/btn_";
+    for (const char* code : {"&MB_FILTER", "&FIND", "&SORT_ASC", "&SORT_DSC", "&DETAIL", "&MB_SUM",
+                             "&PRINT_BACK_PREVIEW", "&REFRESH", "&MB_VARIANT", "&LOAD"}) {
+        INFO(code);
+        CHECK(matched_read_only_rule("GuiButton", "", "", grid + code, kUnknown).empty());
+    }
+    CHECK(matched_read_only_rule("GuiButton", "", "", grid + "&DELETE", kEn) == "id:&delete");
+    CHECK(matched_read_only_rule("GuiButton", "", "", grid + "ZSHIP", kEn) == "unclassified:zship");
+    CHECK(matched_read_only_rule("GuiButton", "Ship", "Ship goods", grid + "ZSHIP", kEn) == "unclassified:ship");
+    CHECK(matched_read_only_rule("GuiButton", "Anzeigen", "", grid + "ZDISP", kDe).empty());
+}
+
+TEST_CASE("double-click targets are content: only commit words refuse", "[read_only][strict]") {
+    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/cntlGRID/shellcont/shell", "4711", kUnknown)
+              .empty());
+    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell", "Kessler GmbH", kDe).empty());
+    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell", "L\xC3\xB6" "schen", kDe) ==
+          "word:loeschen");
+    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell&SAVE", "x", kEn) == "id:&save");
+}
+
+TEST_CASE("data and selection controls keep their rules in strict mode", "[read_only][strict]") {
+    CHECK(matched_read_only_rule("GuiTextField", "Delete me", "", "wnd[0]/usr/txtX", kUnknown).empty());
+    CHECK(matched_read_only_rule("GuiCTextField", "Sichern", "", "wnd[0]/usr/ctxtX", kUnknown).empty());
+    CHECK(matched_read_only_rule("GuiLabel", "Pick", "", "wnd[0]/usr/lbl[1,3]", kUnknown).empty());
+    CHECK(matched_read_only_rule("GuiCheckBox", "Pick", "", "wnd[0]/usr/chkX", kUnknown).empty());
+    CHECK(matched_read_only_rule("GuiRadioButton", "Pick", "", "wnd[0]/usr/radX", kUnknown).empty());
+    CHECK(matched_read_only_rule("GuiTab", "Kopf", "", "wnd[0]/usr/tabsT/tabpT1", kUnknown).empty());
+    CHECK(matched_read_only_rule("GuiComboBox", "Pick", "", "wnd[0]/usr/cmbX", kUnknown).empty());
+    CHECK(matched_read_only_rule("GuiShell", "", "", "wnd[0]/usr/cntlTREE/shellcont/shell", kUnknown).empty());
+    CHECK(matched_read_only_rule("GuiShell", "Delete", "", "wnd[0]/usr/shell", kUnknown) == "word:delete");
+}
+
+TEST_CASE("legacy mode keeps the deny list before 2026-12-17", "[read_only][legacy]") {
+    CHECK(button("Pick", kLegacy).empty());
+    CHECK(button("", kLegacy).empty());
+    CHECK(button("Display", kLegacy).empty());
+    CHECK(button("Save", kLegacy) == "word:save");
+    CHECK(button("Change Password", kLegacy) == "phrase:change password");
+    CHECK(button("Yes", kLegacy, "", kPopupBtn) == "popup-button:yes");
+    CHECK(toolbar(5, kLegacy).empty());
+    CHECK(read_only_vkey_rule(7, 0, kLegacy).empty());
+    CHECK(read_only_vkey_rule(8, 0, kLegacy).empty());
+    CHECK(read_only_vkey_rule(71, 0, kLegacy) == "vkey:71");
+    CHECK(read_only_vkey_rule(0, 1, kLegacy) == "vkey:0");
+    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell", "Delete entry", kLegacy) ==
+          "word:delete");
+}
