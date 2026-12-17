@@ -179,6 +179,8 @@ void TableFormatter::format_table_data(
 
     // Say what part of the control the rows above are.
     int total_rows = table_data.value("total_row_count", 0);
+    if (table_data.value("grid_held", false))
+        oss << "_The grid did not scroll to the requested rows (another control or a popup holds it): rows may be missing_\n\n";
     if (table_data.contains("returned")) {
         const int offset = table_data.value("offset", 0);
         const int trimmed = table_data.value("empty_rows_trimmed", 0);

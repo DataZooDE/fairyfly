@@ -1,6 +1,8 @@
 #include "include/com/control_views.h"
 #include "include/com/tree_view.h"
 #include "include/table_data_extractor.h"
+#include "include/tree_navigation.h"
+#include <stdexcept>
 #include "include/com/invoke.h"
 #include <spdlog/spdlog.h>
 #include <map>
@@ -214,6 +216,11 @@ TableData TableDataExtractor::extract_grid_data(ComGuiElementPtr element) const 
                 if (original_first_row < 0) original_first_row = element->get_property_int(L"FirstVisibleRow");
                 scrolled = true;
                 element->set_int_property(L"FirstVisibleRow", row);
+                // a grid another control or a popup holds stays where it is: stop chasing rows and say so
+                if (grid_scroll_held(row, element->get_property_int(L"FirstVisibleRow"), row_count, visible_rows)) {
+                    data.grid_held = true;
+                    throw std::runtime_error("the grid did not scroll to row " + std::to_string(row));
+                }
             });
         if (scrolled && original_first_row >= 0) {
             try {

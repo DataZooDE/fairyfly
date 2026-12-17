@@ -187,15 +187,11 @@ TEST_CASE("shown nodes have only expanded ancestors", "[tree]") {
     }
 }
 
-TEST_CASE("the tree viewport starts at TopNode and fits the height", "[tree]") {
-    const std::vector<std::string> visible = {"a", "b", "c", "d", "e", "f"};
-    CHECK(tree_viewport(visible, "c", 60, 20).first == 2);
-    CHECK(tree_viewport(visible, "c", 60, 20).count == 3);
-    CHECK(tree_viewport(visible, "e", 100, 20).count == 2);    // only two nodes left
-    CHECK(tree_viewport(visible, "zz", 60, 20).first == 0);    // unknown top node
-    CHECK(tree_viewport(visible, "a", 10, 20).count == 1);     // at least one
-    CHECK(tree_viewport(visible, "a", 60, 0).count == 6);      // unknown node height: all
-    CHECK(tree_viewport({}, "a", 60, 20).count == 0);
+TEST_CASE("a node's parent comes from its path", "[tree]") {
+    CHECK(parent_node_path("1\\2\\3") == "1\\2");
+    CHECK(parent_node_path("1\\2") == "1");
+    CHECK(parent_node_path("1") == "");
+    CHECK(parent_node_path("") == "");
 }
 
 TEST_CASE("an action that changed nothing is recognised", "[tree]") {
@@ -285,4 +281,42 @@ TEST_CASE("a table control row is reached through the vertical scrollbar", "[tab
         CHECK_FALSE(table_row_plan(-1, 0, 8, 100).valid);
         CHECK_FALSE(table_row_plan(0, 0, 0, 100).valid);
     }
+}
+
+TEST_CASE("nodes under a collapsed folder are hidden, found by their paths", "[tree]") {
+    // GetAllNodeKeys also answers nodes that were loaded once and then folded away
+    const std::vector<std::pair<std::string, std::string>> key_paths = {
+        {"A", "1"}, {"B", "1\\1"}, {"C", "1\\1\\1"}, {"D", "1\\2"}, {"E", "2"}, {"F", "2\\1"}};
+    SECTION("A open, B closed, E closed") {
+        const auto hidden = hidden_tree_keys(key_paths, [](const std::string& k) { return k == "A"; });
+        CHECK(hidden == std::vector<std::string>{"C", "F"});
+    }
+    SECTION("an unreadable folder state counts as open (nothing is hidden by guesswork)") {
+        CHECK(hidden_tree_keys(key_paths, [](const std::string&) { return true; }).empty());
+    }
+    SECTION("a node whose parent path is not among the keys is shown") {
+        CHECK(hidden_tree_keys({{"X", "7\\3"}}, [](const std::string&) { return false; }).empty());
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Rendering (needs the element renderers)
+// ---------------------------------------------------------------------------------------------------------------
+#include "include/element_renderers.h"
+
+TEST_CASE("markdown leaves out tree nodes under collapsed folders and counts them", "[tree][markdown]") {
+    using nlohmann::json;
+    json tree = {{"id", "wnd[0]/usr/cntlTREE/shellcont/shell"},
+                 {"tree_nodes", json::array({{{"key", "A"}, {"text", "Sales"}, {"path", "1"}},
+                                             {{"key", "B"}, {"text", "Orders"}, {"path", "1\\1"}},
+                                             {{"key", "C"}, {"text", "Folded away"}, {"path", "1\\1\\1"}, {"hidden", true}}})}};
+    const auto md = fairyfly::sap::renderers::TreeRenderer::to_markdown(tree, 0);
+    CHECK(md.find("Orders") != std::string::npos);
+    CHECK(md.find("Folded away") == std::string::npos);
+    CHECK(md.find("1 under collapsed folders") != std::string::npos);
+
+    tree["tree_nodes"][2].erase("hidden");
+    const auto all = fairyfly::sap::renderers::TreeRenderer::to_markdown(tree, 0);
+    CHECK(all.find("Folded away") != std::string::npos);
+    CHECK(all.find("collapsed folders") == std::string::npos);
 }

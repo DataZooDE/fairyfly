@@ -91,6 +91,8 @@ const std::vector<Sample>& samples() {
           {"column", "COL"}, {"doubleclick", true}, {"node_key", "K"}, {"tree_action", "select"}, {"menu_item", "M"}},
          {"element", "click", "wnd[0]/usr/tree", "--connection", "1", "--wait-for-window", "--timeout", "3000", "--row", "2",
           "--column", "COL", "--doubleclick", "--node-key", "K", "--tree-action", "select", "--menu-item", "M"}},
+        {"gui_element_click", {{"element", "wnd[0]/usr/tree"}, {"tree_path", "Sales &gt; Orders"}},
+         {"element", "click", "wnd[0]/usr/tree", "--tree-path", "Sales > Orders"}},
         {"gui_key_send", {{"key", "enter"}}, {"key", "send", "enter"}},
         {"gui_key_send", {{"key", "f8"}, {"window", "wnd[1]"}, {"connection", 2}},
          {"key", "send", "f8", "--window", "wnd[1]", "--connection", "2"}},
