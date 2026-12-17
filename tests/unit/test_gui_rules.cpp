@@ -191,34 +191,40 @@ TEST_CASE("the main screen under a popup", "[gui_rules][main_screen]") {
     va01.program = "SAPMV45A";
     va01.screen_number = "101";
     va01.title = "Create Sales Order: Initial Screen";
-    va01.usr_ids = {"wnd[0]/usr/ctxtVBAK-AUART", "wnd[0]/usr/ctxtVBAK-VKORG"};
+    va01.usr_child_count = 2;   // one Count read: listing the ids costs two calls per child (classic lists: hundreds)
     memory.remember("ses0", va01);
 
     SECTION("same screen under the popup: remembered facts") {
-        const auto got = memory.recall("ses0", "VA01", "Create Sales Order: Initial Screen",
-                                       {"wnd[0]/usr/ctxtVBAK-VKORG", "wnd[0]/usr/ctxtVBAK-AUART"});   // order free
+        const auto got = memory.recall("ses0", "VA01", "Create Sales Order: Initial Screen", 2);
         REQUIRE(got.has_value());
         CHECK(got->program == "SAPMV45A");
         CHECK(got->screen_number == "101");
     }
-    SECTION("another transaction, title or field set: stale") {
-        CHECK_FALSE(memory.recall("ses0", "VA02", "Create Sales Order: Initial Screen", va01.usr_ids).has_value());
-        CHECK_FALSE(memory.recall("ses0", "VA01", "Create Sales Order: Overview", va01.usr_ids).has_value());
-        CHECK_FALSE(memory.recall("ses0", "VA01", va01.title, {"wnd[0]/usr/ctxtVBAK-AUART"}).has_value());
+    SECTION("another transaction, title or number of usr children: stale") {
+        CHECK_FALSE(memory.recall("ses0", "VA02", "Create Sales Order: Initial Screen", va01.usr_child_count).has_value());
+        CHECK_FALSE(memory.recall("ses0", "VA01", "Create Sales Order: Overview", va01.usr_child_count).has_value());
+        CHECK_FALSE(memory.recall("ses0", "VA01", va01.title, 1).has_value());
+    }
+    SECTION("an unknown count never matches") {
+        CHECK_FALSE(memory.recall("ses0", "VA01", va01.title, -1).has_value());
+        MainScreenMemory unknown;
+        va01.usr_child_count = -1;
+        unknown.remember("ses0", va01);
+        CHECK_FALSE(unknown.recall("ses0", "VA01", va01.title, -1).has_value());
     }
     SECTION("a stale entry is dropped") {
-        CHECK_FALSE(memory.recall("ses0", "VA02", va01.title, va01.usr_ids).has_value());
-        CHECK_FALSE(memory.recall("ses0", "VA01", va01.title, va01.usr_ids).has_value());
+        CHECK_FALSE(memory.recall("ses0", "VA02", va01.title, va01.usr_child_count).has_value());
+        CHECK_FALSE(memory.recall("ses0", "VA01", va01.title, va01.usr_child_count).has_value());
     }
     SECTION("per session") {
-        CHECK_FALSE(memory.recall("ses1", "VA01", va01.title, va01.usr_ids).has_value());
+        CHECK_FALSE(memory.recall("ses1", "VA01", va01.title, va01.usr_child_count).has_value());
     }
     SECTION("forget and remember again") {
         memory.forget("ses0");
-        CHECK_FALSE(memory.recall("ses0", "VA01", va01.title, va01.usr_ids).has_value());
+        CHECK_FALSE(memory.recall("ses0", "VA01", va01.title, va01.usr_child_count).has_value());
         va01.program = "SAPMV45B";
         memory.remember("ses0", va01);
-        const auto got = memory.recall("ses0", "VA01", va01.title, va01.usr_ids);
+        const auto got = memory.recall("ses0", "VA01", va01.title, va01.usr_child_count);
         REQUIRE(got.has_value());
         CHECK(got->program == "SAPMV45B");
     }
