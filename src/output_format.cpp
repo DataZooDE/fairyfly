@@ -125,7 +125,9 @@ std::string generic_markdown(const json& response, bool verbose_errors) {
 bool renders_as(Render render, const json& data) {
     switch (render) {
         case Render::ScreenFind: return data.contains("scanned_count") && data.contains("elements") && data["elements"].is_array();
-        case Render::ScreenRead: return data.contains("screen_id") && data.contains("hierarchy");
+        case Render::ScreenRead:   // a whole read, or a diff of one (changes_only: no hierarchy)
+            return data.contains("screen_id") &&
+                   (data.contains("hierarchy") || data.value("changes_only", false) == true);
         case Render::Doctor: return data.contains("overall_health") && data.contains("checks");
         case Render::Generic: return false;
     }

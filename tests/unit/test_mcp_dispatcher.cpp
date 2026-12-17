@@ -2284,12 +2284,14 @@ TEST_CASE("Dispatcher: SAP Logon is looked up once per call and per gui_batch, a
 
 namespace {
 /// A screen read of six fields; F0 holds `first`.
-Result six_field_read(const std::string& first, const std::string& title = "Change Sales Order: Overview") {
+Result six_field_read(const std::string& first, const std::string& title = "Change Sales Order: Overview",
+                      const std::string& user = "ALICE") {
     json elements = json::array();
     for (int i = 0; i < 6; ++i)
         elements.push_back({{"id", "wnd[0]/usr/txtF" + std::to_string(i)}, {"type", "GuiTextField"},
                             {"text", i == 0 ? first : "x"}, {"changeable", true}});
     return Result::ok({{"screen_id", "/app/con[0]/ses[0]/wnd[0]"}, {"title", title}, {"transaction", "VA02"},
+                       {"system", "A4H"}, {"client", "001"}, {"user", user},
                        {"connection_id", 1}, {"elements", elements}, {"hierarchy", {{"form_fields", elements}}}});
 }
 }  // namespace
@@ -2298,11 +2300,13 @@ TEST_CASE("MCP gui_screen_read answers only the changes of a screen the caller r
     Fixture f;
     std::string value = "v0";
     std::string title = "Change Sales Order: Overview";
+    std::string user = "ALICE";
     f.handler = [&](const Argv& argv) {
-        if (argv.size() > 1 && argv[0] == "screen" && argv[1] == "read") return six_field_read(value, title);
+        if (argv.size() > 1 && argv[0] == "screen" && argv[1] == "read") return six_field_read(value, title, user);
         return Result::ok(json::object());
     };
-    auto d = f.make();
+    Policy write; write.read_only = false; write.allow_write = true;   // the fill section writes
+    auto d = f.make(write);
     const json args = {{"format", "json"}, {"connection", 1}};
     const auto first = d.call_tool("gui_screen_read", args, ctx_with_id());
     REQUIRE_FALSE(first.is_error);
@@ -2330,6 +2334,11 @@ TEST_CASE("MCP gui_screen_read answers only the changes of a screen the caller r
     }
     SECTION("another screen is answered whole") {
         title = "Change Sales Order: Item Data";
+        const auto second = d.call_tool("gui_screen_read", args, ctx_with_id());
+        CHECK(text_of(second).find("changes_only") == std::string::npos);
+    }
+    SECTION("the connection id now holds another logon: whole") {
+        user = "BOB";
         const auto second = d.call_tool("gui_screen_read", args, ctx_with_id());
         CHECK(text_of(second).find("changes_only") == std::string::npos);
     }
