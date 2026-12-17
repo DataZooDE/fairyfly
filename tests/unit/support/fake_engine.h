@@ -33,6 +33,8 @@ public:
     std::uintptr_t peek_session_window_handle(const std::string&) const noexcept override { return 0; }
     std::string peek_session_connection_description(const std::string&) const noexcept override { return connection_description; }
     sap::ScreenSnapshot capture_screen_snapshot() const override { return {}; }
+    sap::GuardContext guard;            ///< what read_guard_context answers (strict, unknown language)
+    sap::GuardContext read_guard_context() const override { return guard; }
     nlohmann::json detect_modal_dialog() const override { return json::object(); }
     Result read_field(const ElementId& e, bool activate_tab) override {
         return record("read_field " + e.path + (activate_tab ? " +tab" : ""));

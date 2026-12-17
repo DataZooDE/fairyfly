@@ -1,22 +1,30 @@
 // The read-only guard (read_only_guard.h): which buttons, menu paths, keys and double-clicks change SAP state.
-// Moved out of test_batch_command.cpp.
+// Moved out of test_batch_command.cpp. These cases pin the legacy deny list (--guard legacy); the strict guard,
+// the default, has its own tests in test_read_only_guard_words.cpp and test_read_only_popup_guard.cpp.
 #include <catch2/catch_test_macros.hpp>
 
 #include "include/read_only_guard.h"
 
 #include <string>
 
-using fairyfly::sap::is_state_changing_action;
-using fairyfly::sap::is_state_changing_vkey;
+using fairyfly::sap::GuardContext;
+using fairyfly::sap::GuardMode;
+using fairyfly::sap::matched_read_only_rule;
 using fairyfly::sap::make_read_only_refusal;
 using fairyfly::sap::normalize_menu_segment;
 using fairyfly::sap::read_only_doubleclick_rule;
 using fairyfly::sap::read_only_vkey_rule;
 
 namespace {
-bool denied(const char* text, const char* tooltip = "", const char* id = "", const char* type = "GuiButton") {
-    return is_state_changing_action(type, text, tooltip, id);
+GuardContext legacy() {
+    GuardContext c;
+    c.mode = GuardMode::Legacy;
+    return c;
 }
+bool denied(const char* text, const char* tooltip = "", const char* id = "", const char* type = "GuiButton") {
+    return !matched_read_only_rule(type, text, tooltip, id, legacy()).empty();
+}
+bool vkey_denied(int vkey) { return !read_only_vkey_rule(vkey, 0, legacy()).empty(); }
 }  // namespace
 
 TEST_CASE("read-only guard allows SM37 lookups", "[readonly]") {
@@ -75,8 +83,8 @@ TEST_CASE("read-only guard matches element ids", "[readonly]") {
 TEST_CASE("read-only send-key uses an allowlist", "[readonly]") {
     for (int allowed : {1, 3, 4, 7, 8, 12, 15, 80, 81, 82, 83}) {
         INFO("vkey " << allowed);
-        CHECK(read_only_vkey_rule(allowed, 0).empty());
-        CHECK(read_only_vkey_rule(allowed, 1).empty());
+        CHECK(read_only_vkey_rule(allowed, 0, legacy()).empty());
+        CHECK(read_only_vkey_rule(allowed, 1, legacy()).empty());
     }
     // f2, f5, f6, f9, f10, f11, shift+f2 (14), other shift+f keys and ctrl combos (raw ints).
     for (int refused : {2, 5, 6, 9, 10, 11, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24,
@@ -85,27 +93,27 @@ TEST_CASE("read-only send-key uses an allowlist", "[readonly]") {
                         61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
                         84, 99}) {
         INFO("vkey " << refused);
-        CHECK(read_only_vkey_rule(refused, 0) == "vkey:" + std::to_string(refused));
-        CHECK(is_state_changing_vkey(refused));
+        CHECK(read_only_vkey_rule(refused, 0, legacy()) == "vkey:" + std::to_string(refused));
+        CHECK(vkey_denied(refused));
     }
-    CHECK(read_only_vkey_rule(11, 0) == "vkey:11");
-    CHECK(read_only_vkey_rule(14, 0) == "vkey:14");
+    CHECK(read_only_vkey_rule(11, 0, legacy()) == "vkey:11");
+    CHECK(read_only_vkey_rule(14, 0, legacy()) == "vkey:14");
 }
 
 TEST_CASE("read-only Enter is allowed on the main window only", "[readonly]") {
-    CHECK(read_only_vkey_rule(0, 0).empty());
-    CHECK(read_only_vkey_rule(0, 1) == "vkey:0");
-    CHECK(read_only_vkey_rule(0, 2) == "vkey:0");
-    CHECK_FALSE(is_state_changing_vkey(0));
+    CHECK(read_only_vkey_rule(0, 0, legacy()).empty());
+    CHECK(read_only_vkey_rule(0, 1, legacy()) == "vkey:0");
+    CHECK(read_only_vkey_rule(0, 2, legacy()) == "vkey:0");
+    CHECK_FALSE(vkey_denied(0));
 }
 
 TEST_CASE("read-only double-click inspects the addressed cell or node", "[readonly]") {
-    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/cntl/shellcont/shell", "Dump 2024").empty());
-    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell", "Release").rfind("word:release", 0) == 0);
-    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell", "Delete entry") == "word:delete");
-    CHECK(read_only_doubleclick_rule("GuiShell", "Save", "", "wnd[0]/usr/shell", "ok") == "word:save");
-    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell&SAVE", "ok") == "id:&save");
-    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell", "Job log").empty());
+    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/cntl/shellcont/shell", "Dump 2024", legacy()).empty());
+    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell", "Release", legacy()).rfind("word:release", 0) == 0);
+    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell", "Delete entry", legacy()) == "word:delete");
+    CHECK(read_only_doubleclick_rule("GuiShell", "Save", "", "wnd[0]/usr/shell", "ok", legacy()) == "word:save");
+    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell&SAVE", "ok", legacy()) == "id:&save");
+    CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell", "Job log", legacy()).empty());
 }
 
 TEST_CASE("read-only menu paths are normalized before matching", "[readonly]") {
@@ -132,10 +140,10 @@ TEST_CASE("read-only refusal never echoes the text of input elements", "[readonl
 }
 
 TEST_CASE("read-only vkeys and refusal shape", "[readonly]") {
-    CHECK(is_state_changing_vkey(11));
-    CHECK(is_state_changing_vkey(14));
-    CHECK_FALSE(is_state_changing_vkey(0));
-    CHECK_FALSE(is_state_changing_vkey(12));
+    CHECK(vkey_denied(11));
+    CHECK(vkey_denied(14));
+    CHECK_FALSE(vkey_denied(0));
+    CHECK_FALSE(vkey_denied(12));
 
     const auto result = make_read_only_refusal("wnd[0]/tbar[0]/btn[11]", "GuiButton", "Save", "Save (Ctrl+S)", "id:tbar[0]/btn[11]");
     CHECK(result.status == fairyfly::Result::Status::Error);

@@ -1990,6 +1990,45 @@ nlohmann::json ComAutomationEngine::get_application_info() const
     return info;
 }
 
+GuardContext ComAutomationEngine::read_guard_context() const
+{
+    GuardContext context;
+    context.mode = guard_mode();
+    if (context.mode == GuardMode::Legacy || !current_session_) return context;
+    try {
+        const auto info = read_session_info_fields(*current_session_, true);
+        context.language = guard_language_from_sap(info.value("language", std::string()));
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|language unreadable|error={}", e.what());
+    }
+    std::string title;
+    try {
+        if (auto main = current_session_->find_element_by_id(resolve_element_path(ElementId("wnd[0]")).path))
+            title = main->get_text();
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|title unreadable|error={}", e.what());
+    }
+    std::vector<std::string> usr_ids;
+    try {
+        if (auto usr = current_session_->find_element_by_id(resolve_element_path(ElementId("wnd[0]/usr")).path)) {
+            auto children = usr->children();
+            const int count = std::min(children.count(), 500);
+            for (int i = 0; i < count; ++i) {
+                try {
+                    if (auto child = children.item(i)) usr_ids.push_back(child->get_id());
+                } catch (const std::exception&) {}
+            }
+        }
+    } catch (const std::exception& e) {
+        spdlog::debug("read_guard_context|usr unreadable|error={}", e.what());
+    }
+    context.selection_screen = is_selection_screen(usr_ids);
+    context.display_screen = is_display_title(title, context.language);
+    spdlog::debug("read_guard_context|language={}|selection={}|display={}|title={}",
+                  static_cast<int>(context.language), context.selection_screen, context.display_screen, title);
+    return context;
+}
+
 WindowId ComAutomationEngine::get_active_window_id() const
 {
     if (!current_session_) {

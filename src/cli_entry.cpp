@@ -22,6 +22,7 @@
 #include "include/core.h"
 #include "include/cli_handler.h"
 #include "include/cli_entry.h"
+#include "include/read_only_guard.h"
 #include "include/element_renderers.h"
 #include "include/commands/command_registry.h"
 #include "include/commands/global_options.h"
@@ -135,6 +136,23 @@ namespace {
         }
     }
 
+    /// --guard strict|legacy: set the process-wide guard mode and export FAIRYFLY_GUARD so MCP session workers
+    /// and other child processes judge the same way. Empty: FAIRYFLY_GUARD or strict decide.
+    void apply_guard_option(const std::string& value) {
+        if (value.empty()) return;
+        const auto mode = sap::parse_guard_mode(value);
+        if (!mode) return;   // CLI11 already refused anything but strict/legacy
+        sap::set_guard_mode(*mode);
+        const char* name = *mode == sap::GuardMode::Legacy ? "legacy" : "strict";
+#ifdef _WIN32
+        _putenv_s("FAIRYFLY_GUARD", name);
+#else
+        setenv("FAIRYFLY_GUARD", name, 1);
+#endif
+        if (*mode == sap::GuardMode::Legacy)
+            spdlog::warn("--guard legacy: the read-only guard uses the old deny list and allows what it cannot classify");
+    }
+
     /// Print one JSON result on a single line (batch protocol).
     void print_compact_json(const json& j) {
         std::cout << j.dump() << std::endl;
@@ -183,6 +201,7 @@ namespace {
 
     if (config::read_only_cap()) global_opts.read_only = true;
     audit_out.read_only = global_opts.read_only;
+    apply_guard_option(global_opts.guard);
     note_command(audit_out, app);
     note_connection_from_argv(audit_out, argv);
 

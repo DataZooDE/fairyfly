@@ -10,6 +10,7 @@
 #include "screen_reader.h"
 #include "element_metadata_extractor.h"
 #include <functional>
+#include "read_only_guard.h"
 #include <memory>
 #include <cstdint>
 #include <optional>
@@ -196,6 +197,11 @@ public:
     /// Returns dialog metadata if modal dialog exists (non-wnd[0]), or empty json if on main window
     /// Dialog metadata includes: window_id, type, title, message, buttons
     nlohmann::json detect_modal_dialog() const override;
+
+    /// What the read-only guard needs to know about the current screen: logon language (GuiSessionInfo), whether
+    /// wnd[0] is a selection screen and whether its title says it only displays. Never throws; parts that cannot
+    /// be read keep their default (which proves nothing safe). Legacy mode reads nothing.
+    GuardContext read_guard_context() const override;
 
 };
 

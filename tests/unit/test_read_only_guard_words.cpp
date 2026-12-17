@@ -342,3 +342,60 @@ TEST_CASE("legacy mode keeps the deny list before 2026-12-17", "[read_only][lega
     CHECK(read_only_doubleclick_rule("GuiShell", "", "", "wnd[0]/usr/shell", "Delete entry", kLegacy) ==
           "word:delete");
 }
+
+// The live cases of the legacy deny list (test_batch_command.cpp), judged by the strict guard on an English
+// logon: every refusal stays a refusal, every allowed lookup stays allowed.
+TEST_CASE("strict guard keeps the SM37, ST22 and SU01 decisions", "[read_only][strict]") {
+    const auto sel = ctx(GuardLanguage::English, true);
+    for (const char* label : {"Job log", "Job details", "Refresh", "Find", "Display", "Back (F3)", "Cancel (F12)",
+                              "Details"}) {
+        INFO(label);
+        CHECK(allowed(label, kEn));
+    }
+    CHECK(allowed("", kEn, "Spool"));
+    CHECK(allowed("Execute", sel, "Execute (F8)"));
+    for (const char* label : {"Release", "Stop active job", "Cancel active job", "Execute in background",
+                              "Create User", "Change Password", "Change", "Unlock", "Lock", "Activate", "Post",
+                              "&Save"}) {
+        INFO(label);
+        CHECK_FALSE(allowed(label, kEn));
+    }
+    CHECK_FALSE(allowed("", kEn, "Delete job from database"));
+    CHECK(button("Change Layout...", kEn) == "unclassified:change");   // no commit, but nothing proves it safe
+    CHECK(allowed("Cancel", kEn));
+    CHECK(button("Cancel billing document", kEn) == "unclassified:cancel");
+    CHECK(button("Step", kEn) == "unclassified:step");
+    for (const char* id : {"wnd[0]/usr/cntl/shellcont/shell/btn_&DELETE", "wnd[0]/usr/shell/btn_&SAVE",
+                           "wnd[0]/usr/shell/btn_&RELEASE", "wnd[0]/tbar[0]/btn[11]"}) {
+        INFO(id);
+        CHECK(matched_read_only_rule("GuiButton", "", "", id, kEn).rfind("id:", 0) == 0);
+    }
+    CHECK(matched_read_only_rule("GuiButton", "", "", "wnd[0]/tbar[0]/btn[3]", kUnknown).empty());
+    CHECK(matched_read_only_rule("GuiButton", "", "", "wnd[0]/tbar[0]/btn[12]", kUnknown).empty());
+    CHECK_FALSE(matched_read_only_rule("GuiButton", "", "", "wnd[0]/tbar[0]/btn[110]", kUnknown).empty());
+}
+
+TEST_CASE("the process-wide guard mode", "[read_only][strict]") {
+    using fairyfly::sap::guard_mode;
+    using fairyfly::sap::set_guard_mode;
+    const auto before = guard_mode();
+    set_guard_mode(GuardMode::Legacy);
+    CHECK(guard_mode() == GuardMode::Legacy);
+    CHECK(matched_read_only_rule("GuiButton", "Pick", "", kMainBtn).empty());   // the 4-argument form follows it
+    set_guard_mode(GuardMode::Strict);
+    CHECK(guard_mode() == GuardMode::Strict);
+    CHECK(matched_read_only_rule("GuiButton", "Pick", "", kMainBtn) == "unclassified:pick");
+    CHECK(read_only_vkey_rule(8, 0) == "vkey:8");
+    set_guard_mode(before);
+}
+
+TEST_CASE("refusals explain the fail-closed rule", "[read_only][strict]") {
+    using fairyfly::sap::make_read_only_refusal;
+    const auto unproven = make_read_only_refusal(kMainBtn, "GuiButton", "Pick", "", "unclassified:pick");
+    CHECK(unproven.error["code"] == "READ_ONLY_REFUSED");
+    CHECK(unproven.error["message"].get<std::string>().find("nothing proves") != std::string::npos);
+    CHECK(unproven.error["suggestions"].dump().find("--guard legacy") != std::string::npos);
+    const auto commit = make_read_only_refusal(kMainBtn, "GuiButton", "Save", "", "word:save");
+    CHECK(commit.error["message"].get<std::string>().find("would change SAP state") != std::string::npos);
+    CHECK(commit.error["suggestions"].dump().find("--guard legacy") == std::string::npos);
+}

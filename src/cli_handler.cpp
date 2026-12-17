@@ -86,9 +86,18 @@ void CommandHandler::describe_element(const std::string& element_id, std::string
     }
 }
 
+sap::GuardContext CommandHandler::guard_context()
+{
+    if (const auto* scripting = engine_->scripting()) return scripting->read_guard_context();
+    sap::GuardContext context;
+    context.mode = sap::guard_mode();
+    return context;
+}
+
 std::optional<Result> CommandHandler::guard_element(const std::string& element_id)
 {
     if (!read_only_) return std::nullopt;
+    const sap::GuardContext context = guard_context();
     std::string type, text, tooltip;
     std::string rule;
     const auto btn_pos = element_id.rfind("/btn_");
@@ -104,7 +113,7 @@ std::optional<Result> CommandHandler::guard_element(const std::string& element_i
                 auto shell = session->find_element_by_id(toolbar_path);
                 if (shell) {
                     rule = sap::read_only_toolbar_button_rule(*shell, element_id.substr(btn_pos + 5),
-                                                              element_id, text, tooltip);
+                                                              element_id, text, tooltip, context);
                     if (rule.empty()) return std::nullopt;
                     return sap::make_read_only_refusal(element_id, type, text, tooltip, rule);
                 }
@@ -122,7 +131,7 @@ std::optional<Result> CommandHandler::guard_element(const std::string& element_i
     } catch (const std::exception& e) {
         spdlog::debug("Read-only guard could not resolve the active window for {}: {}", element_id, e.what());
     }
-    rule = sap::matched_read_only_rule(type, text, tooltip, judged_id);
+    rule = sap::matched_read_only_rule(type, text, tooltip, judged_id, context);
     if (rule.empty()) return std::nullopt;
     return sap::make_read_only_refusal(element_id, type, text, tooltip, rule);
 }
@@ -1419,7 +1428,7 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
         if (node_key.empty()) {
             if (auto refusal = guard_element(element_id)) return *refusal;
         } else if (tree_action == "contextmenu") {
-            const auto rule = sap::matched_read_only_rule("GuiMenu", menu_item, "", element_id);
+            const auto rule = sap::matched_read_only_rule("GuiMenu", menu_item, "", element_id, guard_context());
             if (!rule.empty())
                 return sap::make_read_only_refusal(element_id, "GuiMenu", menu_item, "", rule);
         }
@@ -1445,7 +1454,8 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
         } catch (const std::exception& e) {
             spdlog::debug("Read-only guard could not read the double-click target: {}", e.what());
         }
-        const auto rule = sap::read_only_doubleclick_rule(type, text, tooltip, element_id, target_text);
+        const auto rule = sap::read_only_doubleclick_rule(type, text, tooltip, element_id, target_text,
+                                                          guard_context());
         if (!rule.empty()) return sap::make_read_only_refusal(element_id, type, target_text, tooltip, rule);
     }
 

@@ -1,17 +1,77 @@
 // Pure read-only guard rules: no COM, unit-tested on every platform.
+//
+// Two modes (read_only_guard.h GuardMode). Legacy is the deny list in use until 2026-12-17, kept unchanged as an
+// escape hatch. Strict FAILS CLOSED: an action control runs only when something proves it safe.
 #include "include/read_only_guard.h"
 #include "include/menu_label.h"
 #include "include/string_utils.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <mutex>
+#include <optional>
 #include <vector>
 
 namespace fairyfly::sap {
 
 namespace {
 
-std::vector<std::string> words_of(const std::string& text) {
+// ---------------------------------------------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------------------------------------------
+
+bool has(const std::vector<std::string>& words, const char* w) {
+    return std::find(words.begin(), words.end(), w) != words.end();
+}
+
+bool is_data_type(const std::string& type) {
+    static const char* kData[] = {"GuiTextField", "GuiCTextField", "GuiPasswordField", "GuiLabel",
+                                  "GuiTextedit", "GuiSimpleContainer"};
+    for (const char* t : kData) if (type == t) return true;
+    return false;
+}
+
+// Index N of the first "wnd[N]" segment of a (possibly relative) element id; -1 when there is none.
+int window_index_of(const std::string& lower_id) {
+    const auto pos = lower_id.find("wnd[");
+    if (pos == std::string::npos) return -1;
+    size_t i = pos + 4;
+    int value = 0;
+    bool any = false;
+    while (i < lower_id.size() && std::isdigit(static_cast<unsigned char>(lower_id[i]))) {
+        value = value * 10 + (lower_id[i] - '0');
+        any = true;
+        ++i;
+    }
+    return any && i < lower_id.size() && lower_id[i] == ']' ? value : -1;
+}
+
+// The id rules of both modes: write function codes and the standard Save button.
+std::string id_rule(const std::string& id) {
+    for (const char* frag : {"&delete", "&save", "&release"}) {
+        if (id.find(frag) != std::string::npos) return std::string("id:") + frag;
+    }
+    static const std::string kSave = "tbar[0]/btn[11]";
+    for (size_t pos = id.find(kSave); pos != std::string::npos; pos = id.find(kSave, pos + 1)) {
+        const size_t end = pos + kSave.size();
+        if (end >= id.size() || !std::isdigit(static_cast<unsigned char>(id[end]))) return "id:tbar[0]/btn[11]";
+    }
+    return {};
+}
+
+bool is_standard_popup_cancel(const std::string& id) {
+    static const std::string kCancel = "tbar[0]/btn[12]";   // the standard Cancel (F12) of a popup
+    const size_t at = id.find(kCancel);
+    return at != std::string::npos &&
+           (at + kCancel.size() >= id.size() || !std::isdigit(static_cast<unsigned char>(id[at + kCancel.size()])));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Legacy mode (unchanged behaviour before 2026-12-17)
+// ---------------------------------------------------------------------------------------------------------------
+
+std::vector<std::string> legacy_words_of(const std::string& text) {
     std::vector<std::string> words;
     std::string current;
     for (unsigned char c : utils::lower_ascii(text)) {
@@ -26,19 +86,8 @@ std::vector<std::string> words_of(const std::string& text) {
     return words;
 }
 
-bool has(const std::vector<std::string>& words, const char* w) {
-    return std::find(words.begin(), words.end(), w) != words.end();
-}
-
-bool is_data_type(const std::string& type) {
-    static const char* kData[] = {"GuiTextField", "GuiCTextField", "GuiPasswordField", "GuiLabel",
-                                  "GuiTextedit", "GuiSimpleContainer"};
-    for (const char* t : kData) if (type == t) return true;
-    return false;
-}
-
-std::string rule_for_label(const std::string& label) {
-    const auto words = words_of(label);
+std::string legacy_rule_for_label(const std::string& label) {
+    const auto words = legacy_words_of(label);
     if (words.empty()) return {};
     static const char* kDenyWords[] = {"save", "delete", "release", "stop", "post", "activate",
                                        "lock", "unlock", "create"};
@@ -58,26 +107,11 @@ std::string rule_for_label(const std::string& label) {
     return {};
 }
 
-// Index N of the first "wnd[N]" segment of a (possibly relative) element id; -1 when there is none.
-int window_index_of(const std::string& lower_id) {
-    const auto pos = lower_id.find("wnd[");
-    if (pos == std::string::npos) return -1;
-    size_t i = pos + 4;
-    int value = 0;
-    bool any = false;
-    while (i < lower_id.size() && std::isdigit(static_cast<unsigned char>(lower_id[i]))) {
-        value = value * 10 + (lower_id[i] - '0');
-        any = true;
-        ++i;
-    }
-    return any && i < lower_id.size() && lower_id[i] == ']' ? value : -1;
-}
-
 // Answer buttons of a popup are judged as a whole: a "Yes" or "OK" confirms whatever question the
 // dialog asks (found live: Yes on the SU01 Delete Users dialog deleted the user under --read-only),
 // and its label carries no deny word. Only dismissing and navigating buttons are allowed.
-bool is_safe_popup_label(const std::string& label) {
-    const auto words = words_of(label);
+bool legacy_is_safe_popup_label(const std::string& label) {
+    const auto words = legacy_words_of(label);
     if (words.empty()) return false;
     static const char* kSafe[] = {"no", "nein", "cancel", "abbrechen", "close", "schliessen", "back", "zurueck",
                                   "help", "details", "detail"};
@@ -85,46 +119,24 @@ bool is_safe_popup_label(const std::string& label) {
     return false;
 }
 
-} // namespace
-
-std::string expand_active_window_prefix(const std::string& element_id, const std::string& active_window_id) {
-    if (active_window_id.empty() || element_id.rfind("@active", 0) != 0) return element_id;
-    return active_window_id + element_id.substr(7);
-}
-
-std::string matched_read_only_rule(const std::string& element_type, const std::string& text,
-                                   const std::string& tooltip, const std::string& element_id) {
+std::string legacy_rule(const std::string& element_type, const std::string& text, const std::string& tooltip,
+                        const std::string& element_id) {
     const std::string id = utils::lower_ascii(element_id);
-    for (const char* frag : {"&delete", "&save", "&release"}) {
-        if (id.find(frag) != std::string::npos) return std::string("id:") + frag;
-    }
-    static const std::string kSave = "tbar[0]/btn[11]";
-    for (size_t pos = id.find(kSave); pos != std::string::npos; pos = id.find(kSave, pos + 1)) {
-        const size_t end = pos + kSave.size();
-        if (end >= id.size() || !std::isdigit(static_cast<unsigned char>(id[end]))) return "id:tbar[0]/btn[11]";
-    }
+    if (auto r = id_rule(id); !r.empty()) return r;
     if (is_data_type(element_type)) return {};
-    if (auto r = rule_for_label(text); !r.empty()) return r;
-    if (auto r = rule_for_label(tooltip); !r.empty()) return r;
+    if (auto r = legacy_rule_for_label(text); !r.empty()) return r;
+    if (auto r = legacy_rule_for_label(tooltip); !r.empty()) return r;
     if (element_type == "GuiButton" && window_index_of(id) > 0) {
-        static const std::string kCancel = "tbar[0]/btn[12]";   // the standard Cancel (F12) of a popup
-        const size_t cancel_at = id.find(kCancel);
-        const bool standard_cancel = cancel_at != std::string::npos &&
-            (cancel_at + kCancel.size() >= id.size() || !std::isdigit(static_cast<unsigned char>(id[cancel_at + kCancel.size()])));
-        if (standard_cancel || is_safe_popup_label(text) || (text.empty() && is_safe_popup_label(tooltip)))
+        if (is_standard_popup_cancel(id) || legacy_is_safe_popup_label(text) ||
+            (text.empty() && legacy_is_safe_popup_label(tooltip)))
             return {};
-        const auto words = words_of(!text.empty() ? text : tooltip);
+        const auto words = legacy_words_of(!text.empty() ? text : tooltip);
         return "popup-button:" + (words.empty() ? std::string("unlabelled") : words.front());
     }
     return {};
 }
 
-bool is_state_changing_action(const std::string& element_type, const std::string& text,
-                              const std::string& tooltip, const std::string& element_id) {
-    return !matched_read_only_rule(element_type, text, tooltip, element_id).empty();
-}
-
-std::string read_only_vkey_rule(int vkey, int active_window_index) {
+std::string legacy_vkey_rule(int vkey, int active_window_index) {
     // Allowlist (everything else is refused): F1 help, F3 back, F4 value help, F7 display,
     // F8 execute/refresh, F12 cancel, Shift+F3 exit (15), page keys (raw 80-83), and Enter (0)
     // only on the main window: on a popup Enter may confirm a Save/Delete confirmation.
@@ -140,17 +152,444 @@ std::string read_only_vkey_rule(int vkey, int active_window_index) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Strict mode
+// ---------------------------------------------------------------------------------------------------------------
+
+// Lowercase, '&' accelerators removed, German umlauts and sharp s folded to their ASCII spelling (Ä -> ae,
+// ß -> ss) so "Löschen" and "Loeschen" match one table entry. Other UTF-8 bytes stay word characters.
+std::string fold(const std::string& text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (size_t i = 0; i < text.size(); ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c == '&') continue;
+        if (c == 0xC3 && i + 1 < text.size()) {
+            const auto d = static_cast<unsigned char>(text[i + 1]);
+            const char* repl = nullptr;
+            switch (d) {
+            case 0x84: case 0xA4: repl = "ae"; break;   // Ä ä
+            case 0x96: case 0xB6: repl = "oe"; break;   // Ö ö
+            case 0x9C: case 0xBC: repl = "ue"; break;   // Ü ü
+            case 0x9F: repl = "ss"; break;              // ß
+            default: break;
+            }
+            if (repl) {
+                out += repl;
+                ++i;
+                continue;
+            }
+        }
+        out.push_back(c < 0x80 ? static_cast<char>(std::tolower(c)) : static_cast<char>(c));
+    }
+    return out;
+}
+
+bool is_word_char(unsigned char c) { return std::isalnum(c) || c >= 0x80; }
+
+std::vector<std::string> tokens(const std::string& text) {
+    std::vector<std::string> words;
+    std::string current;
+    for (unsigned char c : fold(text)) {
+        if (is_word_char(c)) {
+            current.push_back(static_cast<char>(c));
+        } else if (!current.empty()) {
+            words.push_back(current);
+            current.clear();
+        }
+    }
+    if (!current.empty()) words.push_back(current);
+    return words;
+}
+
+bool ends_with(const std::string& s, const std::string& suffix) {
+    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+// German compounds carry the verb or noun at the end ("Sofortbuchen", "Detailanzeige"): German table entries
+// match the whole word or its end.
+bool has_de(const std::vector<std::string>& words, const char* entry) {
+    for (const auto& w : words)
+        if (w == entry || ends_with(w, entry)) return true;
+    return false;
+}
+
+// Key hints that do not count as content ("Cancel (F12)", "Strg+Shift+F1").
+bool is_hint_token(const std::string& w) {
+    if (w == "ctrl" || w == "strg" || w == "shift" || w == "umsch" || w == "alt") return true;
+    if (w.size() >= 2 && w.size() <= 3 && w[0] == 'f' && std::isdigit(static_cast<unsigned char>(w[1])) &&
+        (w.size() == 2 || std::isdigit(static_cast<unsigned char>(w[2]))))
+        return true;
+    return false;
+}
+
+// A commit word in a label: "word:<w>" or "phrase:<p>", "" when none. Commit words hold in every logon language.
+std::string commit_rule_for_label(const std::string& label) {
+    const auto words = tokens(label);
+    if (words.empty()) return {};
+    static const char* kEnglish[] = {"save", "delete", "release", "stop", "post", "activate", "lock", "unlock",
+                                     "create", "approve", "reject", "reverse", "book", "update", "submit",
+                                     "generate"};
+    for (const char* w : kEnglish)
+        if (has(words, w)) return std::string("word:") + w;
+    // Exact German entries first so "Verbuchen" and "Entsperren" name themselves, then compound endings.
+    static const char* kGerman[] = {"sichern", "speichern", "verbuchen", "buchen", "loeschen", "anlegen",
+                                    "erfassen", "freigeben", "genehmigen", "entsperren", "sperren", "stornieren",
+                                    "aktivieren", "ablehnen"};
+    for (const char* w : kGerman)
+        if (has(words, w)) return std::string("word:") + w;
+    for (const char* w : kGerman)
+        if (has_de(words, w)) return std::string("word:") + w;
+    if (has(words, "cancel") && has(words, "job")) return "phrase:cancel job";
+    if (has(words, "execute") && has(words, "background")) return "phrase:execute in background";
+    if (has(words, "hintergrund")) return "phrase:im hintergrund";
+    if (has(words, "password") && (has(words, "change") || has(words, "reset"))) return "phrase:change password";
+    if (has_de(words, "kennwort") && (has_de(words, "aendern") || has(words, "zuruecksetzen")))
+        return "phrase:kennwort aendern";
+    for (size_t i = 0; i < words.size(); ++i) {
+        if (words[i] != "change") continue;
+        const std::string next = i + 1 < words.size() ? words[i + 1] : "";
+        if (next == "layout" || next == "view" || next == "variant" || next == "display") continue;
+        return "word:change";
+    }
+    if (has_de(words, "aendern") && !has_de(words, "layout") && !has_de(words, "ansicht") &&
+        !has_de(words, "variante"))
+        return "word:aendern";
+    return {};
+}
+
+// A Save shortcut named in a label: "(Ctrl+S)", "(Strg + S)", "(F11)".
+std::string shortcut_rule_for_label(const std::string& label) {
+    std::string squeezed;
+    for (unsigned char c : fold(label))
+        if (!std::isspace(c)) squeezed.push_back(static_cast<char>(c));
+    for (const char* key : {"ctrl+s", "strg+s"}) {
+        for (size_t at = squeezed.find(key); at != std::string::npos; at = squeezed.find(key, at + 1)) {
+            const size_t end = at + 6;
+            const bool word_start = at == 0 || !std::isalnum(static_cast<unsigned char>(squeezed[at - 1]));
+            const bool word_end = end >= squeezed.size() || !std::isalnum(static_cast<unsigned char>(squeezed[end]));
+            if (word_start && word_end) return "shortcut:ctrl+s";
+        }
+    }
+    if (has(tokens(label), "f11")) return "shortcut:f11";
+    return {};
+}
+
+std::string commit_or_shortcut(const std::string& text, const std::string& tooltip) {
+    if (auto r = commit_rule_for_label(text); !r.empty()) return r;
+    if (auto r = commit_rule_for_label(tooltip); !r.empty()) return r;
+    if (auto r = shortcut_rule_for_label(text); !r.empty()) return r;
+    return shortcut_rule_for_label(tooltip);
+}
+
+// Safe words of a logon language. `selection` adds Execute (it only runs the report of a selection screen).
+bool has_safe_word(const std::string& label, GuardLanguage language, bool selection) {
+    const auto words = tokens(label);
+    if (words.empty()) return false;
+    std::vector<std::string> content;
+    for (const auto& w : words)
+        if (!is_hint_token(w)) content.push_back(w);
+    switch (language) {
+    case GuardLanguage::English: {
+        static const char* kSafe[] = {"display", "show", "view", "find", "search", "refresh", "back", "next",
+                                      "previous", "prev", "details", "detail", "overview", "help", "sort",
+                                      "filter", "expand", "collapse", "preview", "log", "spool", "legend",
+                                      "documentation", "info", "information", "scroll", "page", "first", "last",
+                                      "top", "bottom", "zoom"};
+        for (const char* s : kSafe)
+            if (has(content, s)) return true;
+        // Cancel and Exit leave the screen, but "Cancel Billing Document" reverses one: alone only.
+        if (content.size() == 1 && (content[0] == "cancel" || content[0] == "exit")) return true;
+        if (selection && has(content, "execute")) return true;
+        return false;
+    }
+    case GuardLanguage::German: {
+        static const char* kSafe[] = {"anzeigen", "anzeige", "suchen", "finden", "aktualisieren", "auffrischen",
+                                      "zurueck", "naechste", "naechster", "vorige", "voriger", "vorherige",
+                                      "details", "detail", "uebersicht", "hilfe", "sortieren", "filter", "filtern",
+                                      "expandieren", "komprimieren", "aufklappen", "zuklappen", "ansicht",
+                                      "vorschau", "joblog", "protokoll", "spool", "legende", "dokumentation",
+                                      "info", "seite", "blaettern"};
+        for (const char* s : kSafe)
+            if (has_de(content, s)) return true;
+        if (content.size() == 1 && (content[0] == "abbrechen" || content[0] == "beenden")) return true;
+        if (selection && has(content, "ausfuehren")) return true;
+        return false;
+    }
+    case GuardLanguage::Unknown:
+        return false;
+    }
+    return false;
+}
+
+bool strict_is_safe_popup_label(const std::string& label) {
+    const auto words = tokens(label);
+    static const char* kSafe[] = {"no", "nein", "cancel", "abbrechen", "close", "schliessen", "back", "zurueck",
+                                  "help", "hilfe", "details", "detail"};
+    for (const char* s : kSafe)
+        if (has(words, s)) return true;
+    return false;
+}
+
+// Controls that need proof before they run. Everything else (fields, labels, check boxes, radio buttons, tabs,
+// combo boxes, grids and trees as a whole) only changes input or the view; commit words still refuse them.
+bool is_action_type(const std::string& type) {
+    return type.empty() || type == "GuiButton" || type == "GuiMenu" || type == "GuiContextMenu";
+}
+
+// The function key a standard toolbar position is bound to: wnd[N]/tbar[0|1]/btn[K] at the end of the id.
+std::optional<int> toolbar_position_key(const std::string& id) {
+    for (const char* bar : {"tbar[0]/btn[", "tbar[1]/btn["}) {
+        const size_t at = id.rfind(bar);
+        if (at == std::string::npos) continue;
+        size_t i = at + 12;
+        int value = 0;
+        bool any = false;
+        while (i < id.size() && std::isdigit(static_cast<unsigned char>(id[i])) && value < 1000) {
+            value = value * 10 + (id[i] - '0');
+            any = true;
+            ++i;
+        }
+        if (any && i + 1 == id.size() && id[i] == ']') return value;
+    }
+    return std::nullopt;
+}
+
+// Grid toolbar buttons are addressed as <shell>/btn_<function code>.
+std::optional<std::string> grid_function_code(const std::string& element_id) {
+    const size_t at = element_id.rfind("/btn_");
+    if (at == std::string::npos) return std::nullopt;
+    std::string code = element_id.substr(at + 5);
+    if (code.empty() || code.find('/') != std::string::npos) return std::nullopt;
+    std::transform(code.begin(), code.end(), code.begin(), [](unsigned char c) { return std::toupper(c); });
+    return code;
+}
+
+bool is_safe_function_code(const std::string& code) {
+    static const char* kSafe[] = {"&MB_FILTER", "&FILTER", "&FIND", "&FIND_MORE", "&SORT_ASC", "&SORT_DSC",
+                                  "&DETAIL", "&MB_SUM", "&SUMC", "&MB_SUBTOT", "&PRINT_BACK_PREVIEW", "&REFRESH",
+                                  "&MB_VARIANT", "&LOAD", "&COL0", "&OUP", "&ODN", "&ILT", "&MB_VIEW", "&VIEW",
+                                  "&GRAPH", "&INFO", "&AVE", "&MAXIMUM", "&MINIMUM", "&COUNT"};
+    for (const char* s : kSafe)
+        if (code == s) return true;
+    return false;
+}
+
+bool vkey_safe_strict(int vkey, int window_index, const GuardContext& context) {
+    switch (vkey) {
+    case 1: case 3: case 4: case 12: case 15: case 71:
+    case 80: case 81: case 82: case 83:
+        return true;
+    case 0:
+        return window_index <= 0;
+    case 8:
+        return context.selection_screen && window_index <= 0;
+    default:
+        return false;
+    }
+}
+
+std::string unclassified(const std::string& text, const std::string& tooltip, const std::string& fallback) {
+    for (const auto* label : {&text, &tooltip}) {
+        const auto words = tokens(*label);
+        if (!words.empty()) return "unclassified:" + words.front();
+    }
+    if (!fallback.empty()) return "unclassified:" + fallback;
+    return "unclassified:unlabelled";
+}
+
+std::string strict_rule(const std::string& element_type, const std::string& text, const std::string& tooltip,
+                        const std::string& element_id, const GuardContext& context) {
+    const std::string id = utils::lower_ascii(element_id);
+    if (auto r = id_rule(id); !r.empty()) return r;
+    if (is_data_type(element_type)) return {};
+    if (auto r = commit_or_shortcut(text, tooltip); !r.empty()) return r;
+    if (!is_action_type(element_type)) return {};
+
+    const int window = window_index_of(id);
+    if (window > 0 && element_type == "GuiButton") {
+        // A popup's answer buttons confirm whatever it asks: only dismissing ones run.
+        if (is_standard_popup_cancel(id) || strict_is_safe_popup_label(text) ||
+            (text.empty() && strict_is_safe_popup_label(tooltip)))
+            return {};
+        const auto words = tokens(!text.empty() ? text : tooltip);
+        return "popup-button:" + (words.empty() ? std::string("unlabelled") : words.front());
+    }
+
+    if (const auto key = toolbar_position_key(id); key && vkey_safe_strict(*key, window, context)) return {};
+    std::string code_label;
+    if (const auto code = grid_function_code(element_id)) {
+        if (is_safe_function_code(*code)) return {};
+        code_label = utils::lower_ascii(*code);
+        code_label.erase(std::remove(code_label.begin(), code_label.end(), '&'), code_label.end());
+    }
+    if (has_safe_word(text, context.language, context.selection_screen) ||
+        (has_safe_word(tooltip, context.language, context.selection_screen)))
+        return {};
+    // A screen that only displays: its own buttons navigate (commit words were refused above).
+    if (context.display_screen && window <= 0) return {};
+    return unclassified(text, tooltip, code_label);
+}
+
+std::optional<GuardMode>& guard_mode_override() {
+    static std::optional<GuardMode> value;
+    return value;
+}
+std::mutex& guard_mode_mutex() {
+    static std::mutex m;
+    return m;
+}
+
+std::string env_value(const char* name) {
+#ifdef _WIN32
+    char* buffer = nullptr;
+    size_t size = 0;
+    std::string value;
+    if (_dupenv_s(&buffer, &size, name) == 0 && buffer != nullptr) {
+        value = buffer;
+        free(buffer);
+    }
+    return value;
+#else
+    const char* v = std::getenv(name);
+    return v ? std::string(v) : std::string();
+#endif
+}
+
+GuardContext default_context() {
+    GuardContext c;
+    c.mode = guard_mode();
+    return c;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------------------------------------------
+
+std::optional<GuardMode> parse_guard_mode(const std::string& value) {
+    const std::string v = utils::lower_ascii(value);
+    if (v == "strict") return GuardMode::Strict;
+    if (v == "legacy") return GuardMode::Legacy;
+    return std::nullopt;
+}
+
+GuardMode guard_mode() {
+    {
+        std::lock_guard<std::mutex> lock(guard_mode_mutex());
+        if (guard_mode_override()) return *guard_mode_override();
+    }
+    return parse_guard_mode(env_value("FAIRYFLY_GUARD")).value_or(GuardMode::Strict);
+}
+
+void set_guard_mode(GuardMode mode) {
+    std::lock_guard<std::mutex> lock(guard_mode_mutex());
+    guard_mode_override() = mode;
+}
+
+GuardLanguage guard_language_from_sap(const std::string& sap_language) {
+    std::string v;
+    for (unsigned char c : sap_language)
+        if (!std::isspace(c)) v.push_back(static_cast<char>(std::toupper(c)));
+    if (v == "EN" || v == "E") return GuardLanguage::English;
+    if (v == "DE" || v == "D") return GuardLanguage::German;
+    return GuardLanguage::Unknown;
+}
+
+bool is_selection_screen(const std::vector<std::string>& usr_ids) {
+    for (const auto& raw : usr_ids) {
+        if (raw.find("%_") != std::string::npos) return true;
+        std::string id = raw;
+        std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) { return std::toupper(c); });
+        const size_t slash = id.find_last_of('/');
+        const std::string leaf = slash == std::string::npos ? id : id.substr(slash + 1);
+        if (leaf.size() > 4 && ends_with(leaf, "-LOW")) return true;
+    }
+    return false;
+}
+
+bool is_display_title(const std::string& title, GuardLanguage language) {
+    const auto words = tokens(title);
+    if (words.empty() || !commit_rule_for_label(title).empty()) return false;
+    switch (language) {
+    case GuardLanguage::English:
+        return has(words, "display") && !has(words, "edit") && !has(words, "maintain") && !has(words, "change");
+    case GuardLanguage::German:
+        return (has_de(words, "anzeigen") || has_de(words, "anzeige")) && !has_de(words, "bearbeiten") &&
+               !has_de(words, "pflegen") && !has_de(words, "aendern");
+    case GuardLanguage::Unknown:
+        return false;
+    }
+    return false;
+}
+
+std::string expand_active_window_prefix(const std::string& element_id, const std::string& active_window_id) {
+    if (active_window_id.empty() || element_id.rfind("@active", 0) != 0) return element_id;
+    return active_window_id + element_id.substr(7);
+}
+
+std::string matched_read_only_rule(const std::string& element_type, const std::string& text,
+                                   const std::string& tooltip, const std::string& element_id,
+                                   const GuardContext& context) {
+    if (context.mode == GuardMode::Legacy) return legacy_rule(element_type, text, tooltip, element_id);
+    return strict_rule(element_type, text, tooltip, element_id, context);
+}
+
+std::string matched_read_only_rule(const std::string& element_type, const std::string& text,
+                                   const std::string& tooltip, const std::string& element_id) {
+    return matched_read_only_rule(element_type, text, tooltip, element_id, default_context());
+}
+
+bool is_state_changing_action(const std::string& element_type, const std::string& text,
+                              const std::string& tooltip, const std::string& element_id) {
+    return !matched_read_only_rule(element_type, text, tooltip, element_id).empty();
+}
+
+std::string read_only_vkey_rule(int vkey, int active_window_index, const GuardContext& context) {
+    if (context.mode == GuardMode::Legacy) return legacy_vkey_rule(vkey, active_window_index);
+    if (vkey_safe_strict(vkey, active_window_index, context)) return {};
+    return "vkey:" + std::to_string(vkey);
+}
+
+std::string read_only_vkey_rule(int vkey, int active_window_index) {
+    return read_only_vkey_rule(vkey, active_window_index, default_context());
+}
+
 bool is_state_changing_vkey(int vkey) {
     return !read_only_vkey_rule(vkey, 0).empty();
+}
+
+std::string read_only_menu_path_rule(const std::vector<std::string>& segments, const GuardContext& context) {
+    if (segments.empty()) return {};
+    if (context.mode == GuardMode::Legacy) {
+        for (const auto& segment : segments) {
+            if (auto r = legacy_rule("GuiMenu", normalize_menu_segment(segment), "", ""); !r.empty()) return r;
+        }
+        return {};
+    }
+    for (const auto& segment : segments) {
+        if (auto r = commit_or_shortcut(segment, ""); !r.empty()) return r;
+    }
+    return strict_rule("GuiMenu", segments.back(), "", "", context);
+}
+
+std::string read_only_doubleclick_rule(const std::string& element_type, const std::string& element_text,
+                                       const std::string& element_tooltip, const std::string& element_id,
+                                       const std::string& target_text, const GuardContext& context) {
+    if (auto r = matched_read_only_rule(element_type, element_text, element_tooltip, element_id, context);
+        !r.empty())
+        return r;
+    if (context.mode == GuardMode::Legacy) return legacy_rule("GuiButton", target_text, "", "");
+    // The addressed cell or node text is content, not an action label: only commit words refuse it.
+    return commit_rule_for_label(target_text);
 }
 
 std::string read_only_doubleclick_rule(const std::string& element_type, const std::string& element_text,
                                        const std::string& element_tooltip, const std::string& element_id,
                                        const std::string& target_text) {
-    if (auto r = matched_read_only_rule(element_type, element_text, element_tooltip, element_id); !r.empty())
-        return r;
-    // The addressed cell/node text is judged like an action label (word rules).
-    return matched_read_only_rule("GuiButton", target_text, "", "");
+    return read_only_doubleclick_rule(element_type, element_text, element_tooltip, element_id, target_text,
+                                      default_context());
 }
 
 std::string normalize_menu_segment(const std::string& segment) {
@@ -161,8 +600,12 @@ std::string normalize_menu_segment(const std::string& segment) {
 Result make_read_only_refusal(const std::string& element_id, const std::string& element_type,
                               const std::string& text, const std::string& tooltip,
                               const std::string& rule) {
+    const bool unclassified_rule = rule.rfind("unclassified:", 0) == 0;
     Result result;
-    result.set_error("READ_ONLY_REFUSED", "Refused in read-only mode: action would change SAP state (rule " + rule + ")");
+    result.set_error("READ_ONLY_REFUSED",
+                     unclassified_rule
+                         ? "Refused in read-only mode: nothing proves this action safe (rule " + rule + ")"
+                         : "Refused in read-only mode: action would change SAP state (rule " + rule + ")");
     result.error["element_id"] = element_id;
     result.error["element_type"] = element_type;
     // Never echo the text of input elements: it can hold a password or other credential.
@@ -175,32 +618,15 @@ Result make_read_only_refusal(const std::string& element_id, const std::string& 
         result.error["tooltip"] = tooltip;
     }
     result.error["rule"] = rule;
-    result.error["suggestions"] = nlohmann::json::array(
+    auto suggestions = nlohmann::json::array(
         {"Run without --read-only / FAIRYFLY_READ_ONLY to perform this action"});
+    if (unclassified_rule)
+        suggestions.push_back("The guard fails closed: it runs buttons and menu entries only when a safe key, "
+                              "toolbar position, function code or word of the logon language (EN, DE) proves "
+                              "them safe. --guard legacy (FAIRYFLY_GUARD=legacy) restores the old deny list "
+                              "for now");
+    result.error["suggestions"] = suggestions;
     return result;
-}
-
-
-// --- strict mode API (stubs) ---
-std::optional<GuardMode> parse_guard_mode(const std::string&) { return std::nullopt; }
-GuardMode guard_mode() { return GuardMode::Legacy; }
-void set_guard_mode(GuardMode) {}
-GuardLanguage guard_language_from_sap(const std::string&) { return GuardLanguage::Unknown; }
-bool is_selection_screen(const std::vector<std::string>&) { return false; }
-bool is_display_title(const std::string&, GuardLanguage) { return false; }
-std::string matched_read_only_rule(const std::string& element_type, const std::string& text,
-                                   const std::string& tooltip, const std::string& element_id,
-                                   const GuardContext&) {
-    return matched_read_only_rule(element_type, text, tooltip, element_id);
-}
-std::string read_only_vkey_rule(int vkey, int active_window_index, const GuardContext&) {
-    return read_only_vkey_rule(vkey, active_window_index);
-}
-std::string read_only_menu_path_rule(const std::vector<std::string>&, const GuardContext&) { return {}; }
-std::string read_only_doubleclick_rule(const std::string& element_type, const std::string& element_text,
-                                       const std::string& element_tooltip, const std::string& element_id,
-                                       const std::string& target_text, const GuardContext&) {
-    return read_only_doubleclick_rule(element_type, element_text, element_tooltip, element_id, target_text);
 }
 
 } // namespace fairyfly::sap
