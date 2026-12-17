@@ -37,6 +37,7 @@ struct GuardContext {
     bool selection_screen = false;   // wnd[0] is a report selection screen: F8 / Execute only runs the report
     bool display_screen = false;     // wnd[0]'s title says it only displays: its own buttons navigate
     std::string title;               // wnd[0]'s title: a commit word in it refuses F8 on a selection screen
+    std::string popup_title;         // the active popup's title ("" without one): the list export's popups
     GuardMode mode = GuardMode::Strict;
 };
 

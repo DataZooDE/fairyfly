@@ -455,3 +455,76 @@ TEST_CASE("strict: F8 on a selection screen whose title names a commit is refuse
     report.title = "Auftragsliste";
     CHECK(read_only_vkey_rule(8, 0, report).empty());
 }
+
+// ---- list export to a local file (2026-12-17: allowed under --read-only) ---------------------------------------
+
+namespace {
+GuardContext with_popup(GuardContext c, const std::string& popup_title) {
+    c.popup_title = popup_title;
+    return c;
+}
+} // namespace
+
+TEST_CASE("strict: the export menu entries of a list or grid run", "[readonly][strict][export]") {
+    // toolbar menu entries are judged on their own text (no id)
+    CHECK(matched_read_only_rule("GuiMenu", "Spreadsheet...", "", "", kEn).empty());
+    CHECK(matched_read_only_rule("GuiMenu", "Local File...", "", "", kEn).empty());
+    CHECK(matched_read_only_rule("GuiMenu", "HTML Download...", "", "", kEn).empty());
+    CHECK(matched_read_only_rule("GuiMenu", "Tabellenkalkulation...", "", "", kDe).empty());
+    CHECK(matched_read_only_rule("GuiMenu", "Lokale Datei...", "", "", kDe).empty());
+    // the ALV function codes, in any language
+    CHECK(matched_read_only_rule("GuiButton", "", "", "wnd[0]/usr/cntlGRID/shellcont/shell/btn_&MB_EXPORT", kUnknown).empty());
+    CHECK(matched_read_only_rule("GuiButton", "", "", "wnd[0]/usr/cntlGRID/shellcont/shell/btn_&XXL", kUnknown).empty());
+    CHECK(matched_read_only_rule("GuiButton", "", "", "wnd[0]/usr/cntlGRID/shellcont/shell/btn_%PC", kUnknown).empty());
+    // menu paths, also the classic list's "Save > Local File"
+    CHECK(read_only_menu_path_rule({"List", "Export", "Spreadsheet..."}, kEn).empty());
+    CHECK(read_only_menu_path_rule({"System", "List", "Save", "Local File"}, kEn).empty());
+    CHECK(read_only_menu_path_rule({"Liste", "Exportieren", "Tabellenkalkulation..."}, kDe).empty());
+    CHECK(read_only_menu_path_rule({"System", "Liste", "Sichern", "Lokale Datei..."}, kDe).empty());
+}
+
+TEST_CASE("strict: export leaves every other commit refused", "[readonly][strict][export]") {
+    CHECK(matched_read_only_rule("GuiMenu", "Send...", "", "", kEn) == "word:send");
+    CHECK(matched_read_only_rule("GuiMenu", "Export to Business Workplace", "", "", kEn) != "");
+    CHECK(read_only_menu_path_rule({"List", "Save", "Office"}, kEn) == "word:save");
+    CHECK(read_only_menu_path_rule({"Liste", "Sichern", "Office"}, kDe) == "word:sichern");
+    // "save" before the file is the classic path only when the file entry is the last segment
+    CHECK(read_only_menu_path_rule({"Local File", "Save"}, kEn) == "word:save");
+    CHECK(matched_read_only_rule("GuiButton", "Save to local file and post", "", kMainBtn, kEn) != "");
+    // unknown language: words prove nothing, codes still do
+    CHECK(matched_read_only_rule("GuiMenu", "Spreadsheet...", "", "", kUnknown) != "");
+}
+
+TEST_CASE("strict: the export popups take their answers, other popups do not", "[readonly][strict][export][popup]") {
+    for (const char* title : {"Select Spreadsheet", "Save As", "Save list in file...", "Export list object to XXL"}) {
+        INFO(title);
+        const auto c = with_popup(kEn, title);
+        CHECK(matched_read_only_rule("GuiButton", "Continue (Enter)", "", "wnd[1]/tbar[0]/btn[0]", c).empty());
+        CHECK(matched_read_only_rule("GuiButton", "Generate", "", "wnd[1]/tbar[0]/btn[0]", c).empty());
+        CHECK(matched_read_only_rule("GuiButton", "Replace", "", "wnd[1]/tbar[0]/btn[11]", c).empty());
+        CHECK(matched_read_only_rule("GuiButton", "Extend", "", "wnd[1]/tbar[0]/btn[7]", c).empty());
+        CHECK(read_only_vkey_rule(0, 1, c).empty());
+    }
+    for (const char* title : {"Tabellenkalkulation ausw\xC3\xA4hlen", "Speichern unter", "Liste in Datei sichern..."}) {
+        INFO(title);
+        const auto c = with_popup(kDe, title);
+        CHECK(matched_read_only_rule("GuiButton", "Weiter (Enter)", "", "wnd[1]/tbar[0]/btn[0]", c).empty());
+        CHECK(matched_read_only_rule("GuiButton", "Generieren", "", "wnd[1]/tbar[0]/btn[0]", c).empty());
+        CHECK(matched_read_only_rule("GuiButton", "Ersetzen", "", "wnd[1]/tbar[0]/btn[11]", c).empty());
+        CHECK(read_only_vkey_rule(0, 1, c).empty());
+    }
+    // another popup: the same answers confirm whatever it asks
+    for (const char* title : {"Save Layout", "Save changes?", "Save As Variant", "Daten sichern", ""}) {
+        INFO(title);
+        const auto c = with_popup(kEn, title);
+        CHECK(matched_read_only_rule("GuiButton", "Continue (Enter)", "", "wnd[1]/tbar[0]/btn[0]", c) != "");
+        CHECK(matched_read_only_rule("GuiButton", "Generate", "", "wnd[1]/tbar[0]/btn[0]", c) != "");
+        CHECK(read_only_vkey_rule(0, 1, c) == "vkey:0");
+    }
+    // the export popup's own answers only: a commit word on it is still refused, and wnd[0] is not the popup
+    const auto save_as = with_popup(kEn, "Save As");
+    CHECK(matched_read_only_rule("GuiButton", "Post", "", "wnd[1]/usr/btnX", save_as) == "word:post");
+    CHECK(matched_read_only_rule("GuiButton", "Generate", "", "wnd[0]/usr/btnX", save_as) == "word:generate");
+    // unknown language: titles prove nothing
+    CHECK(read_only_vkey_rule(0, 1, with_popup(kUnknown, "Save As")) == "vkey:0");
+}
