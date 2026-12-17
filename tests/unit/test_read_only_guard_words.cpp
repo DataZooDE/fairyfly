@@ -399,3 +399,59 @@ TEST_CASE("refusals explain the fail-closed rule", "[read_only][strict]") {
     CHECK(commit.error["message"].get<std::string>().find("would change SAP state") != std::string::npos);
     CHECK(commit.error["suggestions"].dump().find("--guard legacy") == std::string::npos);
 }
+
+// ---- crew review 2026-12-17: fail-open paths --------------------------------------------------------------------
+
+TEST_CASE("strict: a hotspot or list label is an action, not data", "[readonly][strict]") {
+    // the COM layer reports a GuiLabel with IsHotspot/IsListElement as GuiLabelHotspot: a click sends F2
+    CHECK(matched_read_only_rule("GuiLabelHotspot", "L\xC3\xB6schen", "", "wnd[0]/usr/lbl[5,3]", kDe) == "word:loeschen");
+    CHECK(matched_read_only_rule("GuiLabelHotspot", "4711", "", "wnd[0]/usr/lbl[5,3]", kDe).rfind("unclassified:", 0) == 0);
+    CHECK(matched_read_only_rule("GuiLabelHotspot", "Details", "", "wnd[0]/usr/lbl[5,3]", kEn).empty());
+    CHECK(matched_read_only_rule("GuiLabelHotspot", "4711", "", "wnd[1]/usr/lbl[1,1]", kEn).rfind("popup-button:", 0) == 0);
+    CHECK(matched_read_only_rule("GuiLabel", "4711", "", "wnd[0]/usr/lbl[5,3]", kDe).empty());   // a plain label
+}
+
+TEST_CASE("strict: a toolbar position whose key is not safe is refused, also on a display screen", "[readonly][strict]") {
+    const GuardContext display = ctx(GuardLanguage::English, false, true);
+    CHECK(matched_read_only_rule("GuiButton", "Execute", "", "wnd[0]/tbar[1]/btn[8]", display) == "vkey:8");
+    CHECK(matched_read_only_rule("GuiButton", "Direct processing", "", "wnd[0]/tbar[1]/btn[7]", display) == "vkey:7");
+    CHECK(matched_read_only_rule("GuiButton", "", "", "wnd[0]/tbar[1]/btn[5]", kDe) == "vkey:5");
+    CHECK(matched_read_only_rule("GuiButton", "Back", "", "wnd[0]/tbar[0]/btn[3]", display).empty());
+    SECTION("the display rule covers plain buttons only, not menus or grid function codes") {
+        CHECK(matched_read_only_rule("GuiButton", "Partner", "", "wnd[0]/usr/btnPARTNER", display).empty());
+        CHECK(matched_read_only_rule("GuiMenu", "Output", "", "", display).rfind("unclassified:", 0) == 0);
+        CHECK(matched_read_only_rule("GuiButton", "", "", "wnd[0]/usr/cntlGRID/shellcont/shell/btn_ZPOST", display)
+                  .rfind("unclassified:", 0) == 0);
+        CHECK_FALSE(read_only_menu_path_rule(std::vector<std::string>{"Zusätze", "Ausgabe"}, ctx(GuardLanguage::German, false, true)).empty());
+    }
+}
+
+TEST_CASE("strict: popup answers count only when every word dismisses", "[readonly][strict][popup]") {
+    CHECK(matched_read_only_rule("GuiButton", "Close period", "", "wnd[1]/usr/btnB1", kEn).rfind("popup-button:", 0) == 0);
+    CHECK(matched_read_only_rule("GuiButton", "Cancel billing document", "", "wnd[1]/usr/btnB1", kEn) != "");
+    CHECK(matched_read_only_rule("GuiButton", "Details and confirm", "", "wnd[1]/usr/btnB1", kEn) != "");
+    CHECK(matched_read_only_rule("GuiButton", "Cancel", "", "wnd[1]/usr/btnB1", kEn).empty());
+    CHECK(matched_read_only_rule("GuiButton", "Nein", "", "wnd[1]/usr/btnB1", kDe).empty());
+    CHECK(matched_read_only_rule("GuiButton", "Abbrechen (F12)", "", "wnd[1]/usr/btnB1", kDe).empty());
+}
+
+TEST_CASE("strict: output, execute and transfer verbs are commit words", "[readonly][strict]") {
+    CHECK(matched_read_only_rule("GuiButton", "Complete and next", "", "wnd[0]/usr/btnX", kEn) == "word:complete");
+    CHECK(matched_read_only_rule("GuiButton", "Send overview", "", "wnd[0]/usr/btnX", kEn) == "word:send");
+    CHECK(matched_read_only_rule("GuiButton", "Senden - \xC3\x9C" "bersicht", "", "wnd[0]/usr/btnX", kDe) == "word:senden");
+    CHECK(matched_read_only_rule("GuiButton", "Fakturieren", "", "wnd[0]/usr/btnX", kDe) == "word:fakturieren");
+    CHECK(matched_read_only_rule("GuiButton", "Print", "", "wnd[0]/usr/btnX", kEn) == "word:print");
+    CHECK(matched_read_only_rule("GuiButton", "Print preview", "", "wnd[0]/usr/btnX", kEn).empty());
+    // Execute stays the selection screen's safe word
+    CHECK(matched_read_only_rule("GuiButton", "Execute", "", "wnd[0]/usr/btnX", ctx(GuardLanguage::English, true)).empty());
+}
+
+TEST_CASE("strict: F8 on a selection screen whose title names a commit is refused", "[readonly][strict]") {
+    GuardContext posting = ctx(GuardLanguage::German, true);
+    posting.title = "Belege buchen";
+    CHECK(read_only_vkey_rule(8, 0, posting) == "vkey:8");
+    CHECK(matched_read_only_rule("GuiButton", "Ausf\xC3\xBChren", "", "wnd[0]/tbar[1]/btn[8]", posting) == "vkey:8");
+    GuardContext report = ctx(GuardLanguage::German, true);
+    report.title = "Auftragsliste";
+    CHECK(read_only_vkey_rule(8, 0, report).empty());
+}
