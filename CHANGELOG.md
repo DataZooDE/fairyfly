@@ -18,6 +18,14 @@
   default; Ctrl+F (find) is.
 - Refusals of unproven actions carry the rule `unclassified:<label>`. `--guard legacy` / `FAIRYFLY_GUARD=legacy`
   restores the old deny list for now.
+- A standard toolbar position is judged as its function key: one that is not safe runs only when its own label
+  proves it, never because the screen only displays. The display-screen rule covers plain buttons only, not menus,
+  hotspots or grid function codes.
+- Hotspot and list labels (a click sends F2) are judged like buttons: a classic list line or an F4 list entry is
+  refused unless its text proves it safe, as `key send F2` already was.
+- Popup answers dismiss only when every word of them does ("Cancel", "Nein"; not "Close period"). Commit words now
+  include sending, printing, scheduling, transfer, completion and billing verbs (EN/DE). F8 and Execute on a
+  selection screen are refused when the title names a commit ("Belege buchen").
 
 ## 2026.12.08
 

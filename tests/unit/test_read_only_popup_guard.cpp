@@ -67,9 +67,10 @@ TEST_CASE("read-only guard refuses answer buttons of popups it cannot classify",
         CHECK(matched_read_only_rule("GuiButton", "OK", "", main_yes, strict_en()) == "unclassified:ok");
         CHECK(matched_read_only_rule("GuiButton", "Display", "", "/app/con[0]/ses[0]/wnd[0]/tbar[1]/btn[7]",
                                      strict_en()).empty());
-        // the 4-argument form has no language: only keys, positions and function codes prove anything
+        // the 4-argument form has no language: only keys, positions and function codes prove anything, and a
+        // toolbar position is refused as its key
         CHECK(matched_read_only_rule("GuiButton", "Display", "", "/app/con[0]/ses[0]/wnd[0]/tbar[1]/btn[7]") ==
-              "unclassified:display");
+              "vkey:7");
     }
     SECTION("only buttons are affected: popup fields and labels keep their rules") {
         CHECK(matched_read_only_rule("GuiLabel", "Yes", "", "/app/con[0]/ses[0]/wnd[1]/usr/lblTEXT").empty());

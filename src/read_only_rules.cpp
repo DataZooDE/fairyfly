@@ -229,17 +229,21 @@ std::string commit_rule_for_label(const std::string& label) {
     if (words.empty()) return {};
     static const char* kEnglish[] = {"save", "delete", "release", "stop", "post", "activate", "lock", "unlock",
                                      "create", "approve", "reject", "reverse", "book", "update", "submit",
-                                     "generate"};
+                                     "generate", "send", "transfer", "schedule", "complete", "confirm", "settle",
+                                     "bill", "deliver", "archive", "import", "copy", "start", "run"};
     for (const char* w : kEnglish)
         if (has(words, w)) return std::string("word:") + w;
     // Exact German entries first so "Verbuchen" and "Entsperren" name themselves, then compound endings.
     static const char* kGerman[] = {"sichern", "speichern", "verbuchen", "buchen", "loeschen", "anlegen",
                                     "erfassen", "freigeben", "genehmigen", "entsperren", "sperren", "stornieren",
-                                    "aktivieren", "ablehnen"};
+                                    "aktivieren", "ablehnen", "senden", "versenden", "ausgeben", "drucken",
+                                    "starten", "einplanen", "abschliessen", "bestaetigen", "uebernehmen",
+                                    "kopieren", "abrechnen", "fakturieren", "umbuchen"};
     for (const char* w : kGerman)
         if (has(words, w)) return std::string("word:") + w;
     for (const char* w : kGerman)
         if (has_de(words, w)) return std::string("word:") + w;
+    if (has(words, "print") && !has(words, "preview")) return "word:print";   // output leaves the system
     if (has(words, "cancel") && has(words, "job")) return "phrase:cancel job";
     if (has(words, "execute") && has(words, "background")) return "phrase:execute in background";
     if (has(words, "hintergrund")) return "phrase:im hintergrund";
@@ -322,19 +326,26 @@ bool has_safe_word(const std::string& label, GuardLanguage language, bool select
     return false;
 }
 
+// A popup answer dismisses only when every word of it does ("Cancel", "Nein", "Abbrechen (F12)"): "Close period"
+// or "Cancel billing document" confirm something.
 bool strict_is_safe_popup_label(const std::string& label) {
-    const auto words = tokens(label);
     static const char* kSafe[] = {"no", "nein", "cancel", "abbrechen", "close", "schliessen", "back", "zurueck",
                                   "help", "hilfe", "details", "detail"};
-    for (const char* s : kSafe)
-        if (has(words, s)) return true;
-    return false;
+    bool any = false;
+    for (const auto& w : tokens(label)) {
+        if (is_hint_token(w)) continue;
+        if (std::none_of(std::begin(kSafe), std::end(kSafe), [&](const char* s) { return w == s; })) return false;
+        any = true;
+    }
+    return any;
 }
 
 // Controls that need proof before they run. Everything else (fields, labels, check boxes, radio buttons, tabs,
 // combo boxes, grids and trees as a whole) only changes input or the view; commit words still refuse them.
+// GuiLabelHotspot: a label with IsHotspot/IsListElement, which a click selects with F2 (AT LINE-SELECTION).
 bool is_action_type(const std::string& type) {
-    return type.empty() || type == "GuiButton" || type == "GuiMenu" || type == "GuiContextMenu";
+    return type.empty() || type == "GuiButton" || type == "GuiMenu" || type == "GuiContextMenu" ||
+           type == "GuiLabelHotspot";
 }
 
 // The function key a standard toolbar position is bound to: wnd[N]/tbar[0|1]/btn[K] at the end of the id.
@@ -375,6 +386,11 @@ bool is_safe_function_code(const std::string& code) {
     return false;
 }
 
+// F8 / Execute on wnd[0] only runs the selection screen's report, unless the title names a commit ("Belege buchen").
+bool runs_report_only(const GuardContext& context) {
+    return context.selection_screen && commit_rule_for_label(context.title).empty();
+}
+
 bool vkey_safe_strict(int vkey, int window_index, const GuardContext& context) {
     switch (vkey) {
     case 1: case 3: case 4: case 12: case 15: case 71:
@@ -382,8 +398,8 @@ bool vkey_safe_strict(int vkey, int window_index, const GuardContext& context) {
         return true;
     case 0:
         return window_index <= 0;
-    case 8:
-        return context.selection_screen && window_index <= 0;
+    case 8:   // only runs the report; a title that names a commit ("Belege buchen") runs that commit
+        return runs_report_only(context) && window_index <= 0;
     default:
         return false;
     }
@@ -407,7 +423,7 @@ std::string strict_rule(const std::string& element_type, const std::string& text
     if (!is_action_type(element_type)) return {};
 
     const int window = window_index_of(id);
-    if (window > 0 && element_type == "GuiButton") {
+    if (window > 0 && (element_type == "GuiButton" || element_type == "GuiLabelHotspot")) {
         // A popup's answer buttons confirm whatever it asks: only dismissing ones run.
         if (is_standard_popup_cancel(id) || strict_is_safe_popup_label(text) ||
             (text.empty() && strict_is_safe_popup_label(tooltip)))
@@ -416,18 +432,30 @@ std::string strict_rule(const std::string& element_type, const std::string& text
         return "popup-button:" + (words.empty() ? std::string("unlabelled") : words.front());
     }
 
-    if (const auto key = toolbar_position_key(id); key && vkey_safe_strict(*key, window, context)) return {};
+    // a standard toolbar position is its function key: no word or screen makes another key safe
+    // A standard toolbar position is its function key. A key that is not safe runs only when the slot's own label
+    // proves it (the status names its function code); the display-screen rule never does.
+    const auto key = toolbar_position_key(id);
+    if (key) {
+        if (vkey_safe_strict(*key, window, context)) return {};
+        if (has_safe_word(text, context.language, runs_report_only(context)) ||
+            has_safe_word(tooltip, context.language, runs_report_only(context)))
+            return {};
+        return "vkey:" + std::to_string(*key);
+    }
     std::string code_label;
-    if (const auto code = grid_function_code(element_id)) {
+    const auto code = grid_function_code(element_id);
+    if (code) {
         if (is_safe_function_code(*code)) return {};
         code_label = utils::lower_ascii(*code);
         code_label.erase(std::remove(code_label.begin(), code_label.end(), '&'), code_label.end());
     }
-    if (has_safe_word(text, context.language, context.selection_screen) ||
-        (has_safe_word(tooltip, context.language, context.selection_screen)))
+    if (has_safe_word(text, context.language, runs_report_only(context)) ||
+        (has_safe_word(tooltip, context.language, runs_report_only(context))))
         return {};
-    // A screen that only displays: its own buttons navigate (commit words were refused above).
-    if (context.display_screen && window <= 0) return {};
+    // A screen that only displays: its own plain buttons navigate (commit words were refused above). Not menus,
+    // hotspots or grid function codes: those run application code the title says nothing about.
+    if (context.display_screen && window <= 0 && element_type == "GuiButton" && !code) return {};
     return unclassified(text, tooltip, code_label);
 }
 

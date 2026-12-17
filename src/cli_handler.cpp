@@ -71,6 +71,13 @@ void CommandHandler::describe_element(const std::string& element_id, std::string
         auto element = session->find_element_by_id(full_path);
         if (!element) return;
         try { type = element->get_type(); } catch (const std::exception&) {}
+        if (type == "GuiLabel") {
+            // a click on a hotspot or list label selects it with F2 (AT LINE-SELECTION): the guard judges an action
+            bool hotspot = false;
+            try { hotspot = element->get_property_bool(L"IsHotspot") || element->get_property_bool(L"IsListElement"); }
+            catch (const std::exception&) {}
+            if (hotspot) type = "GuiLabelHotspot";
+        }
         // Never read the text of input elements (a GuiPasswordField holds a secret): the guard
         // ignores their text anyway and the refusal must not be able to echo it.
         const bool input_type = type == "GuiPasswordField" || type == "GuiTextField" ||

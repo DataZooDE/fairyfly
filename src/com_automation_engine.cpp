@@ -2023,6 +2023,7 @@ GuardContext ComAutomationEngine::read_guard_context() const
     }
     context.selection_screen = is_selection_screen(usr_ids);
     context.display_screen = is_display_title(title, context.language);
+    context.title = title;
     spdlog::debug("read_guard_context|language={}|selection={}|display={}|title={}",
                   static_cast<int>(context.language), context.selection_screen, context.display_screen, title);
     return context;
