@@ -423,6 +423,7 @@ Cancellation after session selection reports the saved connection so the client 
 | SAP_CONNECTION_BROKEN | SAP GUI's "Connection to partner ... broken" box is open: nothing reaches SAP. The person closes it on the desktop and logs on again; do not retry before. |
 | SAP_GUI_DIALOG_BLOCKING | A native SAP GUI dialog waits for an answer on the person's desktop (`error.dialog` has its title and text). |
 | POPUP_OPEN | The action targeted a window below an open modal popup (SAP would ignore it). Read the screen, answer or close the popup, or address `@active/...`. |
+| POPUP_STATE_UNKNOWN | Read-only only: SAP GUI could not say which window is active, so it is unknown whether the action lands below a popup. Read the screen, then try again. |
 | RATE_LIMITED | More than 120 calls a minute; combine steps with `gui_batch` or raise `--max-calls-per-minute`. |
 | BATCH_NOT_READ_ONLY | A `gui_batch_read` item is not one of its read-only tools; nothing ran. Use `gui_batch` for that step. |
 
