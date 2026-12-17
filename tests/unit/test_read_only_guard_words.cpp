@@ -528,3 +528,44 @@ TEST_CASE("strict: the export popups take their answers, other popups do not", "
     // unknown language: titles prove nothing
     CHECK(read_only_vkey_rule(0, 1, with_popup(kUnknown, "Save As")) == "vkey:0");
 }
+
+// Whether a screen is a selection screen is a property of its dynpro: remembered per screen, so a guarded action
+// lists wnd[0]/usr once per screen instead of on every click (a classic list has hundreds of labels there).
+TEST_CASE("selection screen: one id is enough, the answer is remembered per screen", "[read_only][strict][selection]") {
+    using fairyfly::sap::is_selection_id;
+    using fairyfly::sap::selection_screen_key;
+    using fairyfly::sap::SelectionScreenMemory;
+    CHECK(is_selection_id("wnd[0]/usr/txt%_S_VBELN_%_APP_%-TEXT"));
+    CHECK(is_selection_id("wnd[0]/usr/ctxtS_VBELN-LOW"));
+    CHECK(is_selection_id("ctxtp_vbeln-low"));
+    CHECK_FALSE(is_selection_id("wnd[0]/usr/lbl[3,7]"));
+    CHECK_FALSE(is_selection_id("wnd[0]/usr/ctxtVBAK-VBELN"));
+    CHECK_FALSE(is_selection_id("-LOW"));
+
+    const auto key = selection_screen_key("A4H", "001", "SAPMV45A", "0102", "Change Sales Order: Initial Screen");
+    CHECK_FALSE(key.empty());
+    CHECK(selection_screen_key("", "001", "SAPMV45A", "0102", "t").empty() == false);   // the system may be unread
+    CHECK(selection_screen_key("A4H", "001", "", "0102", "t").empty());                  // no program: never remembered
+    CHECK(selection_screen_key("A4H", "001", "SAPMV45A", "", "t").empty());              // no screen number either
+    CHECK(key != selection_screen_key("A4H", "001", "SAPMV45A", "0102", "Display Sales Order: Initial Screen"));
+    CHECK(key != selection_screen_key("A4H", "001", "SAPMV45A", "0101", "Change Sales Order: Initial Screen"));
+    CHECK(key != selection_screen_key("A4H", "002", "SAPMV45A", "0102", "Change Sales Order: Initial Screen"));
+    CHECK(key != selection_screen_key("B4H", "001", "SAPMV45A", "0102", "Change Sales Order: Initial Screen"));
+    // the parts cannot run into each other
+    CHECK(selection_screen_key("A", "B", "C", "D", "E") != selection_screen_key("AB", "", "C", "D", "E"));
+
+    SelectionScreenMemory memory;
+    CHECK_FALSE(memory.recall(key).has_value());
+    memory.remember(key, true);
+    REQUIRE(memory.recall(key).has_value());
+    CHECK(*memory.recall(key));
+    memory.remember(key, false);   // a later answer replaces the earlier one
+    CHECK_FALSE(*memory.recall(key));
+    memory.remember("", true);     // an unknown screen is never remembered
+    CHECK_FALSE(memory.recall("").has_value());
+    // bounded: the oldest screens are forgotten
+    for (int i = 0; i < SelectionScreenMemory::kCapacity; ++i)
+        memory.remember(selection_screen_key("A4H", "001", "P" + std::to_string(i), "1000", "t"), true);
+    CHECK_FALSE(memory.recall(key).has_value());
+    CHECK(memory.recall(selection_screen_key("A4H", "001", "P0", "1000", "t")).has_value());
+}
