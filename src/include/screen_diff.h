@@ -37,6 +37,10 @@ std::optional<nlohmann::json> diff_screen_reads(const nlohmann::json& before, co
                                                 const std::set<std::string>& filled,
                                                 const ScreenDiffOptions& options = {});
 
+/// An element id without its session and window part ("usr/txtF0" for "@active/usr/txtF0" and
+/// "/app/con[0]/ses[0]/wnd[0]/usr/txtF0"): fills and reads name a field the same way.
+std::string field_key(const std::string& element_id);
+
 /// Markdown of a diff from diff_screen_reads: a header, the counts and one line per change.
 std::string screen_diff_markdown(const nlohmann::json& diff);
 
@@ -57,11 +61,17 @@ public:
     void note_filled(const std::string& scope, const std::vector<std::string>& ids);
 
 private:
+    struct Remembered {
+        std::chrono::seconds at;
+        nlohmann::json read;
+    };
     std::size_t reads_per_scope_;
     std::size_t max_scopes_;
+    std::chrono::seconds max_age_;
+    Clock clock_;
     std::mutex mutex_;
     std::list<std::string> order_;   ///< scope keys, most recently used first
-    std::map<std::string, std::deque<nlohmann::json>> reads_;
+    std::map<std::string, std::deque<Remembered>> reads_;
     std::map<std::string, std::set<std::string>> filled_;
 };
 

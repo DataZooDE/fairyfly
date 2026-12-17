@@ -411,7 +411,9 @@ Cancellation after session selection reports the saved connection so the client 
 
 A repeated `gui_screen_read` of the same screen answers only what changed since the caller's previous read (since
 2026-12-17; `changes_only`, default true). The server keeps the last three reads per caller (token principal), SAP
-connection and read options, in memory only. "The same screen" means the same window (`wnd[N]`), transaction, title,
+connection and session, and read options, in memory only, for at most ten minutes. HTTP is stateless and the cloud
+link names no conversation, so two conversations under one token share these reads: a client that starts a new
+conversation within ten minutes should read once with `changes_only=false`. "The same screen" means the same window (`wnd[N]`), transaction, title,
 program and screen number, and for a popup the same main screen under it. A screen seen again after a popup closed is
 diffed against its read from before the popup.
 
@@ -419,7 +421,8 @@ The answer keeps the read's header (title, transaction, `connection_id`, `main_s
 with `changes_only: true`, `diff` counts (`changed`, `added`, `removed`, `unchanged`) and `changes`:
 
 - `{"op": "~", "id", "type", "label", "changes": {"text": {"from", "to"}}}`; a value the caller did not fill with
-  `gui_element_fill` since the previous read is marked `set_by_sap: true` (fills inside `gui_batch` are not tracked);
+  `gui_element_fill` since the previous read of that screen is marked `set_by_sap: true` (fills inside `gui_batch`
+  are not tracked; `@active/...` and `wnd[N]/...` name the same field);
 - grids: `table` with `rows_changed` (`row` and the changed `cells` by column), `rows_added`, `rows_removed`, or
   `replaced` with the whole table for a new page, other columns or mostly changed rows;
 - trees: `nodes` with `changed`, `added` and `removed` node keys;
