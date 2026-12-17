@@ -5,6 +5,7 @@
 #include "include/object_tree_diag.h"
 #include "include/session_facts.h"
 #include "include/session_info.h"
+#include "include/table_data_extractor.h"
 #include "include/connection_launcher.h"
 #include "include/action_status.h"
 #include "include/field_fill_info.h"
@@ -2011,11 +2012,9 @@ GuardContext ComAutomationEngine::read_guard_context() const
     std::vector<std::string> usr_ids;
     try {
         if (auto usr = current_session_->find_element_by_id(resolve_element_path(ElementId("wnd[0]/usr")).path)) {
-            auto children = usr->children();
-            const int count = std::min(children.count(), 500);
-            for (int i = 0; i < count; ++i) {
+            for (const auto& child : enumerate_collection(usr->children(), 500)) {   // one IEnumVARIANT walk
                 try {
-                    if (auto child = children.item(i)) usr_ids.push_back(child->get_id());
+                    if (child) usr_ids.push_back(child->get_id());
                 } catch (const std::exception&) {}
             }
         }

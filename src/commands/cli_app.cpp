@@ -78,6 +78,7 @@ void add_global_options(CLI::App& app, GlobalOptions& global_opts) {
     app.add_flag("--allow-sap-startup,!--no-sap-startup", global_opts.allow_sap_startup,
                  "On-demand SAP startup and login with the local default connection is on by default; --no-sap-startup "
                  "switches it off for this run (tray modes use their checkbox)")
+        ->group(kGlobalGroup);
     app.add_option("--guard", global_opts.guard,
                    "Read-only guard: strict (default, refuses what it cannot prove safe) or legacy (the deny list "
                    "before 2026-12-17, temporary); also FAIRYFLY_GUARD")
