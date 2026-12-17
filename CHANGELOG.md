@@ -7,6 +7,15 @@
   `--read-only` (or `FAIRYFLY_READ_ONLY=1`)" instead of "without --allow-write" (gateway #406). Only the standalone
   `ffy-link` next to a local MCP server answers it; the desktop's own link applies read-only per call.
 
+### Screen reads send only the changes
+
+- A repeated `gui_screen_read` of the same screen (window, transaction, title, program, screen number) answers only
+  the changed, added and removed elements by id, grid rows and tree nodes (`changes_only`, default true; false for
+  the whole screen). Values SAP set, not the caller, are marked `set_by_sap`; fields that only switched editable are
+  folded. The first read, a new screen or a mostly changed one is answered whole. Per caller and connection, in
+  memory, last three reads.
+- Screen reads name the dynpro: `program` and `screen_number`.
+
 ### Trees by path, grid toolbar menus, table control rows
 
 - `element click --tree-path "A > B > C"` (MCP `gui_element_click` `tree_path`) finds a tree node by its texts and
