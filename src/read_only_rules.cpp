@@ -34,6 +34,7 @@ bool is_data_type(const std::string& type) {
 
 // Index N of the first "wnd[N]" segment of a (possibly relative) element id; -1 when there is none.
 int window_index_of(const std::string& lower_id) {
+    if (lower_id.rfind("@main", 0) == 0) return 0;   // resolve_element_path: @main is always wnd[0]
     const auto pos = lower_id.find("wnd[");
     if (pos == std::string::npos) return -1;
     size_t i = pos + 4;
@@ -344,7 +345,8 @@ ExportPopup export_popup_by_title(const std::string& title, GuardLanguage langua
 }
 
 // The controls of each dialog, relative to the popup.
-const char* const kFormatIds[] = {"usr/radRB_OTHERS", "usr/radRB_1", "usr/cmbG_LISTBOX"};   // any one of them
+// any one of them; not usr/radRB_1, the name of the first radio button of any dynpro
+const char* const kFormatIds[] = {"usr/radRB_OTHERS", "usr/cmbG_LISTBOX"};
 const char* const kFilePathId = "usr/ctxtDY_PATH";
 const char* const kFileNameId = "usr/ctxtDY_FILENAME";
 const char* const kListSaveId = "usr/subSUBSCREEN_STEPLOOP:SAPLSPO5:0150/sub:SAPLSPO5:0150/radSPOPLI-SELFLAG[0,0]";
@@ -385,12 +387,12 @@ ExportPopup export_popup(const GuardContext& context) {
         return popup_control(context, kListSaveId) ? popup : ExportPopup::None;
     case ExportPopup::ExportAs: {
         if (!popup_control(context, kExportAsFileId)) return ExportPopup::None;
-        // only to a local file: another destination (a mail, the application server) is not this PC
-        if (const auto* destination = popup_control(context, kExportAsDestinationId)) {
-            const auto words = content_tokens(*destination);
-            if (words.size() != 1 || (words[0] != "local" && words[0] != "lokal")) return ExportPopup::None;
-        }
-        return popup;
+        // only to a local file: another destination (a mail, the application server) is not this PC, and an
+        // unreadable destination is not known to be local
+        const auto* destination = popup_control(context, kExportAsDestinationId);
+        if (!destination) return ExportPopup::None;
+        const auto words = content_tokens(*destination);
+        return words.size() == 1 && (words[0] == "local" || words[0] == "lokal") ? popup : ExportPopup::None;
     }
     case ExportPopup::None:
         return ExportPopup::None;
@@ -527,12 +529,12 @@ bool vkey_safe_strict(int vkey, int window_index, const GuardContext& context) {
     case 1: case 3: case 4: case 12: case 15: case 71:
     case 80: case 81: case 82: case 83:
         return true;
-    case 0:   // Enter on a popup confirms it, except the list export's own popups
-        return window_index <= 0 || is_export_popup(context);
+    case 0:   // Enter on a popup confirms it, except the list export's own popups; an unknown window may be one
+        return window_index == 0 || (window_index > 0 && is_export_popup(context));
     case 20:  // Shift+F8: "Export to..." of the "Export as" dialog, nothing else
         return window_index > 0 && export_popup(context) == ExportPopup::ExportAs;
     case 8:   // only runs the report; a title that names a commit ("Belege buchen") runs that commit
-        return runs_report_only(context) && window_index <= 0;
+        return runs_report_only(context) && window_index == 0;
     default:
         return false;
     }
@@ -668,7 +670,7 @@ bool is_selection_screen(const std::vector<std::string>& usr_ids) {
 
 std::string selection_screen_key(const std::string& system, const std::string& client, const std::string& program,
                                  const std::string& screen_number, const std::string& title) {
-    if (program.empty() || screen_number.empty()) return {};
+    if (system.empty() || client.empty() || program.empty() || screen_number.empty()) return {};
     std::string key;
     for (const auto* part : {&system, &client, &program, &screen_number, &title}) {
         key += std::to_string(part->size());   // length-prefixed: the parts cannot run into each other
@@ -691,7 +693,8 @@ void SelectionScreenMemory::remember(const std::string& key, bool selection) {
     std::lock_guard<std::mutex> lock(mutex_);
     screens_.erase(std::remove_if(screens_.begin(), screens_.end(), [&](const auto& e) { return e.first == key; }),
                    screens_.end());
-    screens_.emplace_back(key, selection);
+    if (selection) return;   // only a no is remembered: a yes is proven on the screen every time
+    screens_.emplace_back(key, false);
     while (static_cast<int>(screens_.size()) > kCapacity) screens_.pop_front();
 }
 

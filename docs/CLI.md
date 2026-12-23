@@ -196,7 +196,7 @@ key runs only when something proves it safe:
 
 - a safe key or standard toolbar position: Enter (main window only), F1, F3, F4, F12, Shift+F3, Ctrl+F (find) and the
   page keys; `tbar[0|1]/btn[N]` counts as function key N;
-- F8 and Execute only on a report selection screen (parameters or select-options on `wnd[0]/usr`; known once per screen: system, client, program, screen number and title);
+- F8 and Execute only on a report selection screen (parameters or select-options on `wnd[0]/usr`; seen on the screen every time, while a screen that has none is remembered by system, client, program, screen number and title);
 - a safe ALV function code of a grid toolbar button (`&MB_FILTER`, `&FIND`, `&SORT_ASC`, `&DETAIL`, `&REFRESH`, ...);
 - a safe word in the session's logon language, English or German (Display/Anzeigen, Find/Suchen, Refresh/Aktualisieren,
   Details, Overview/Übersicht, Back/Zurück, Help/Hilfe, Sort, Filter, Job log, Spool, ...). Cancel/Abbrechen and
@@ -224,10 +224,10 @@ because any application can title a popup "Save As":
 
 | Popup (EN / DE title) | Its controls |
 |---|---|
-| Select Spreadsheet / Tabellenkalkulation auswählen | `usr/radRB_OTHERS`, `usr/radRB_1` or `usr/cmbG_LISTBOX` |
+| Select Spreadsheet / Tabellenkalkulation auswählen | `usr/radRB_OTHERS` or `usr/cmbG_LISTBOX` |
 | Save As / Speichern unter | `usr/ctxtDY_PATH` and `usr/ctxtDY_FILENAME` |
 | Save list in file / Liste in Datei sichern | the format choice `…SAPLSPO5:0150/radSPOPLI-SELFLAG[0,0]` |
-| Export as / Exportieren als | the file name `…SAPLSALV_GUI_CUL_EXPORT_AS:0512/txtGS_EXPORT-FILE_NAME`, and the destination, when shown, Local / Lokal |
+| Export as / Exportieren als | the file name `…SAPLSALV_GUI_CUL_EXPORT_AS:0512/txtGS_EXPORT-FILE_NAME`, and the destination, which must read Local / Lokal |
 
 Their answers run: Continue/Weiter, Generate/Generieren, Replace/Ersetzen, Extend/Erweitern, OK and Enter, and on
 "Export as" also Export to… / Exportieren nach… (Shift+F8). Send, Office and Business Workplace stay refused, and so does

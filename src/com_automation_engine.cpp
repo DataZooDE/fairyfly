@@ -2009,44 +2009,76 @@ GuardContext ComAutomationEngine::read_guard_context() const
     } catch (const std::exception& e) {
         spdlog::debug("read_guard_context|title unreadable|error={}", e.what());
     }
-    // A selection screen is a property of the dynpro: remembered per screen, so wnd[0]/usr (hundreds of labels
-    // on a classic list) is listed once per screen, and only until its first selection field.
-    std::string screen_key;
+    // A screen that is not a selection screen (a classic list: hundreds of labels under wnd[0]/usr) is remembered
+    // per dynpro; a yes is proven live every time (crew review 2026-12-23). Info describes the active window's
+    // dynpro, so the memory is used only while wnd[0] is the active window.
+    bool main_active = false;
     try {
-        IDispatchPtr info = current_session_->get_dispatch_property(L"Info");
-        if (info) {
-            SapGuiObject fields(info);
-            auto read = [&](const wchar_t* member) {
-                try { return fields.get_string_property(member); } catch (const std::exception&) { return std::string(); }
-            };
-            screen_key = selection_screen_key(read(L"SystemName"), read(L"Client"), read(L"Program"),
-                                              read(L"ScreenNumber"), title);
-        }
+        if (const auto active = current_session_->get_active_window())
+            main_active = WindowId(active->get_id()).get_index() == 0;
     } catch (const std::exception& e) {
-        spdlog::debug("read_guard_context|screen unreadable|error={}", e.what());
+        spdlog::debug("read_guard_context|active window unreadable|error={}", e.what());
     }
-    if (const auto known = selection_memory_.recall(screen_key)) {
+    std::string screen_key;
+    if (main_active) {
+        try {
+            IDispatchPtr info = current_session_->get_dispatch_property(L"Info");
+            if (info) {
+                SapGuiObject fields(info);
+                auto read = [&](const wchar_t* member) {
+                    try { return fields.get_string_property(member); } catch (const std::exception&) { return std::string(); }
+                };
+                // ScreenNumber is an integer: get_screen_number(), not a string read ("" for a VT_I4)
+                screen_key = selection_screen_key(read(L"SystemName"), read(L"Client"), read(L"Program"),
+                                                  current_session_->get_screen_number(), title);
+            }
+        } catch (const std::exception& e) {
+            spdlog::debug("read_guard_context|screen unreadable|error={}", e.what());
+        }
+    }
+    if (const auto known = selection_memory_.recall(screen_key)) {   // only ever a remembered no
         context.selection_screen = *known;
     } else {
         bool selection = false;
-        bool listed = false;
+        bool complete = false;   // every child of wnd[0]/usr was read: only then is a no remembered
         try {
             if (auto usr = current_session_->find_element_by_id(resolve_element_path(ElementId("wnd[0]/usr")).path)) {
-                for (const auto& child : enumerate_collection(usr->children(), 500)) {   // one IEnumVARIANT walk
+                const auto children = usr->children();
+                bool unreadable = false;
+                auto look = [&](const ComGuiElementPtr& child) {   // false stops the walk: a selection field is found
                     try {
-                        if (child && is_selection_id(child->get_id())) {
+                        const std::string id = child ? child->get_id() : std::string();
+                        if (id.empty()) unreadable = true;   // get_id() answers "" when the read fails
+                        else if (is_selection_id(id)) {
                             selection = true;
-                            break;
+                            return false;
                         }
-                    } catch (const std::exception&) {}
+                    } catch (const std::exception&) {
+                        unreadable = true;
+                    }
+                    return true;
+                };
+                bool walked = false;
+                try {
+                    walked = children.for_each(look);   // one IEnumVARIANT walk, stopped at the first selection field
+                } catch (const std::exception&) {
+                    walked = false;
                 }
-                listed = true;
+                if (!walked) {   // no enumerator, or it failed midway: discard what it saw and index instead
+                    selection = false;
+                    unreadable = false;
+                    const auto items = enumerate_collection(children, 500);
+                    for (const auto& child : items)
+                        if (!look(child)) break;
+                    if (!selection && children.count() > static_cast<int>(items.size())) unreadable = true;
+                }
+                complete = !unreadable;
             }
         } catch (const std::exception& e) {
             spdlog::debug("read_guard_context|usr unreadable|error={}", e.what());
         }
         context.selection_screen = selection;
-        if (listed) selection_memory_.remember(screen_key, selection);   // an unreadable screen is asked again
+        if (complete && !selection) selection_memory_.remember(screen_key, false);   // an unreadable screen is asked again
     }
     context.display_screen = is_display_title(title, context.language);
     context.title = title;

@@ -687,6 +687,10 @@ TEST_CASE("strict: Enter and F8 to an unknown window are refused", "[readonly][s
     CHECK(read_only_vkey_rule(0, -1, kEn) == "vkey:0");
     CHECK(read_only_vkey_rule(8, -1, selection) == "vkey:8");
     CHECK(read_only_vkey_rule(0, -2, kEn) == "vkey:0");
+    // @main always names wnd[0] (resolve_element_path): its Enter position is the main window's
+    CHECK(matched_read_only_rule("GuiButton", "", "", "@main/tbar[0]/btn[0]", kEn).empty());
+    CHECK(matched_read_only_rule("GuiButton", "", "", "wnd[0]/tbar[0]/btn[0]", kEn).empty());
+    CHECK(matched_read_only_rule("GuiButton", "", "", "tbar[0]/btn[0]", kEn) != "");   // no window: unknown
     // keys that are safe everywhere stay safe
     CHECK(read_only_vkey_rule(3, -1, kEn).empty());
     CHECK(read_only_vkey_rule(12, -1, kEn).empty());

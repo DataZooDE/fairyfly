@@ -62,8 +62,10 @@ bool is_selection_id(const std::string& id);
 /// "" (never remembered) when the program or the screen number is unknown.
 std::string selection_screen_key(const std::string& system, const std::string& client, const std::string& program,
                                  const std::string& screen_number, const std::string& title);
-/// Whether a screen is a selection screen is a property of its dynpro: remembered for the last kCapacity
-/// screens, so a guarded action lists wnd[0]/usr once per screen, not on every click. Thread-safe.
+/// A screen that is NOT a selection screen (a classic list with hundreds of labels under wnd[0]/usr) is remembered
+/// for the last kCapacity screens, so a guarded action lists wnd[0]/usr once per such screen, not on every click.
+/// A yes is never remembered: F8 runs only where selection fields are seen now (crew review 2026-12-23), so a
+/// stale entry can only refuse. Keys need system, client, program and screen number. Thread-safe.
 class SelectionScreenMemory {
 public:
     static constexpr int kCapacity = 32;
