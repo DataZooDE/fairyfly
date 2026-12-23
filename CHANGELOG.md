@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.23
 
 - Cloud link: with the strict read-only guard the link announces that this desktop judges popup answers itself
   (libffl `local_judges_popups`, gateway #408), so a read-only grant can answer the export's popups (Continue,
