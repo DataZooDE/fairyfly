@@ -67,9 +67,9 @@ function Expect-Refused($R, [string]$Name, [string]$RulePrefix) {
 }
 
 # 1. attach and check the logon language
-$attach = Invoke-FFJson @('session', 'attach', $Session)
+$attach = Invoke-FFJson @('session', 'attach', '--session-id', $Session)
 if ($attach.status -ne 'success') { Write-Host "cannot attach $Session"; exit 2 }
-$conn = [string]$attach.data.connection_id
+$conn = [string]$attach.data.connection_file_id   # the saved connection (fairyfly.<n>.con)
 $sessions = Invoke-FFJson @('session', 'list')
 $entry = $null
 foreach ($c in @($sessions.data.connections)) {

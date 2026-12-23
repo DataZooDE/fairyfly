@@ -25,7 +25,8 @@
     5. Shift+F8 on that popup (only "Export as" takes it).                            expect READ_ONLY_REFUSED vkey:20
     6. Enter on it (Continue, the first format "Unconverted").                        expect success, the file dialog
     7. Fill the path (%TEMP%) and a unique file name with --allow-fill, Enter (Generate).  expect success, the file exists
-    8. With -CheckExportAs: `menu select` -ExportAsMenu on the list, then Shift+F8 on "Export as" when its
+    8. With -CheckExportAs (needs an ALV list: SE16's classic T000 list on A4H has no such menu, the step is then
+       skipped): `menu select` -ExportAsMenu on the list, then Shift+F8 on "Export as" when its
        destination reads Local.                                                       expect success; F12 closes what follows
 
   Run from the repository root after building (Release):
@@ -88,9 +89,9 @@ function Active-Window($RO) {
 }
 
 # 1. attach and check the logon language
-$attach = Invoke-FFJson @('session', 'attach', $Session)
+$attach = Invoke-FFJson @('session', 'attach', '--session-id', $Session)
 if ($attach.status -ne 'success') { Write-Host "cannot attach $Session"; exit 2 }
-$conn = [string]$attach.data.connection_id
+$conn = [string]$attach.data.connection_file_id   # the saved connection (fairyfly.<n>.con)
 $sessions = Invoke-FFJson @('session', 'list')
 $entry = $null
 foreach ($c in @($sessions.data.connections)) {
@@ -154,9 +155,16 @@ try {
     # 8. the ALV "Export as" dialog
     if ($CheckExportAs) {
         $r = Invoke-FFJson (@('menu', 'select', $ExportAsMenu) + $RO)
-        Check "menu $ExportAsMenu runs" ($r.status -eq 'success') (Detail $r)
-        $r = Invoke-FFJson (@('key', 'send', 'shift+f8', '--window', 'wnd[1]') + $RO)
-        Check 'Shift+F8 (Export to...) on Export as with destination Local runs' ($r.status -eq 'success') (Detail $r)
+        if ([string]$r.error.code -eq 'MENU_ITEM_NOT_FOUND') {
+            # SE16's classic list on A4H has no such menu (its Edit/Download... is the list-save popup above)
+            Write-Host "SKIP  Export as: this list has no menu '$ExportAsMenu' (pass -ExportAsMenu for an ALV list)"
+        } else {
+            Check "menu $ExportAsMenu runs" ($r.status -eq 'success') (Detail $r)
+            $w = Active-Window $RO
+            Check 'the Export as dialog is open' ($w.id -match 'wnd\[[1-9]\]') "window=$($w.id) title=$($w.title)"
+            $r = Invoke-FFJson (@('key', 'send', 'shift+f8', '--window', 'wnd[1]') + $RO)
+            Check 'Shift+F8 (Export to...) on Export as with destination Local runs' ($r.status -eq 'success') (Detail $r)
+        }
         for ($i = 0; $i -lt 2; $i++) {
             $w = Active-Window $RO
             if ($w.id -notmatch 'wnd\[[1-9]\]') { break }
