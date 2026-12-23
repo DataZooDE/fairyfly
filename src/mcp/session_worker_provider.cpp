@@ -1,4 +1,5 @@
 #include "include/mcp/session_worker_provider.h"
+#include "include/screen_diff.h"
 
 #include <stdexcept>
 #include <utility>
@@ -126,7 +127,8 @@ void configure_session_worker_routing(McpHttpServer& server, SessionWorkerRuntim
     }
     auto coordinator_slot = std::make_shared<std::weak_ptr<SessionRouteCoordinator>>();
     auto screen_refs = std::make_shared<ScreenRefStore>();
-    auto provider_factory = [shared, mode, generation, coordinator_slot, screen_refs](const std::string& identity, int connection)
+    auto screen_reads = std::make_shared<sap::ScreenReadCache>();   // one per server: a caller's reads may move between workers
+    auto provider_factory = [shared, mode, generation, coordinator_slot, screen_refs, screen_reads](const std::string& identity, int connection)
         -> std::shared_ptr<ToolProvider> {
         SessionWorkerProviderConfig provider;
         provider.policy = shared->policy;
@@ -159,6 +161,7 @@ void configure_session_worker_routing(McpHttpServer& server, SessionWorkerRuntim
         };
         auto dispatcher = make_session_worker_provider(std::move(provider));
         dispatcher->set_screen_ref_store(screen_refs);
+        dispatcher->set_screen_read_cache(screen_reads);
         return dispatcher;
     };
     auto coordinator = std::make_shared<SessionRouteCoordinator>(*admission, shared->policy,

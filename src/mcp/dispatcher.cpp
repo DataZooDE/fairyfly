@@ -1154,6 +1154,42 @@ void CommandDispatcher::hint_single_fills(Result& result) {
                               "fields=[{element, value}, ...], optionally then_key enter or f8";
 }
 
+/// gui_screen_read changes_only (default true): remember the read per caller, connection and read options and answer
+/// the changes since the caller's previous read of the same screen. Fills are noted so their values are not marked
+/// set_by_sap. Reads with projection=refs are left alone (their elements become references).
+void CommandDispatcher::remember_screen_read(Result& result, const std::string& name, const json& args,
+                                             const Principal& principal) {
+    if (result.status != Result::Status::Success || !result.data.is_object() || !args.is_object()) return;
+    // the connection the call used: the result says it; a result that does not falls back to the call's argument
+    const std::string connection = result.data.contains("connection_id") ? result.data["connection_id"].dump()
+                                   : args.contains("connection")          ? args["connection"].dump()
+                                                                          : std::string();
+    const std::string scope = principal_key(principal) + "\n" + connection;   // fills and reads of this caller
+    if (name == "gui_element_fill") {
+        std::vector<std::string> ids;
+        for (const char* key : {"element", "id", "element_id"})
+            if (args.contains(key) && args[key].is_string()) ids.push_back(args[key].get<std::string>());
+        if (args.contains("fields") && args["fields"].is_array())
+            for (const auto& field : args["fields"])
+                for (const char* key : {"element", "id", "element_id"})
+                    if (field.is_object() && field.contains(key) && field[key].is_string()) ids.push_back(field[key].get<std::string>());
+        screen_reads_->note_filled(scope, ids);
+        return;
+    }
+    if (name != "gui_screen_read" || args.value("projection", std::string("full")) == "refs") return;
+    json options = args;
+    options.erase("changes_only");
+    options.erase("connection");
+    // The SAP session the read came from, as the read itself names it (system, client, user and the session path of
+    // screen_id): a connection id reused for another logon starts over with whole reads. No extra SAP or facts call.
+    std::string session = result.data.value("system", std::string()) + "/" + result.data.value("client", std::string()) +
+                          "/" + result.data.value("user", std::string());
+    const std::string screen_id = result.data.value("screen_id", std::string());
+    if (const auto wnd = screen_id.rfind("/wnd["); wnd != std::string::npos) session += "/" + screen_id.substr(0, wnd);
+    const bool changes_only = !args.contains("changes_only") || args["changes_only"] != false;
+    result.data = screen_reads_->answer(scope, session + "\n" + options.dump(), result.data, changes_only);
+}
+
 /// Owner-mode gui_screen_read: when the screen is still the one checked before the call, the result carries its
 /// screen guard (the client passes it back as expected_screen_guard).
 void CommandDispatcher::attach_screen_guard(ToolResult& shaped, const McpCallRecord& record,
@@ -2080,6 +2116,7 @@ ToolResult CommandDispatcher::shape_call(const std::string& name, Result& result
         hint_single_fills(result);
     const bool projected_refs = name == "gui_screen_read" && state.args.is_object() &&
         state.args.value("projection", std::string("full")) == "refs";
+    remember_screen_read(result, name, state.args, principal);
     if (projected_refs && result.status == Result::Status::Success) {
         if (state.args.value("only", std::string()) != "editable" || !result.data.is_object() ||
             !result.data.contains("elements") || !result.data["elements"].is_array()) {

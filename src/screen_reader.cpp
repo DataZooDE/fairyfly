@@ -1830,9 +1830,15 @@ void ScreenReader::add_main_screen(nlohmann::json& data, const std::string& wind
             facts.screen_number = session_->get_screen_number();
             facts.title = data.value("title", std::string());
             facts.usr_child_count = usr_child_count(*session_, main_id);
+            data["program"] = facts.program;              // the screen's identity, also for screen diffs
+            data["screen_number"] = facts.screen_number;
             MainScreenMemory::instance().remember(session_id, std::move(facts));
             return;
         }
+        try {   // the popup's own dynpro
+            data["program"] = session_->get_program();
+            data["screen_number"] = session_->get_screen_number();
+        } catch (const std::exception&) {}
         std::string main_title;
         try {
             if (auto main = session_->find_element_by_id(main_id)) main_title = main->get_text();
