@@ -2087,8 +2087,19 @@ GuardContext ComAutomationEngine::read_guard_context() const
             const std::string popup_id = active->get_id();
             if (WindowId(popup_id).get_index() > 0) {
                 context.popup_title = active->get_title();
-                // only the few ids that title asks for (none for other popups): one FindById each
-                for (const auto& relative : export_popup_probe_ids(context.popup_title, context.language, context.popup_program)) {
+                // GuiSessionInfo describes the active window's dynpro: the popup's program and screen number
+                try {
+                    if (IDispatchPtr info = current_session_->get_dispatch_property(L"Info")) {
+                        SapGuiObject fields(info);
+                        context.popup_program = fields.get_string_property(L"Program");
+                    }
+                } catch (const std::exception& e) {
+                    spdlog::debug("read_guard_context|popup program unreadable|error={}", e.what());
+                }
+                context.popup_screen = current_session_->get_screen_number();   // an integer property
+                // only the few ids that program or title asks for (none for other popups): one FindById each
+                for (const auto& relative :
+                     export_popup_probe_ids(context.popup_title, context.language, context.popup_program)) {
                     try {
                         if (const auto control = current_session_->find_element_by_id(popup_id + "/" + relative))
                             context.popup_controls.emplace_back(relative, control->get_text());

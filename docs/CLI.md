@@ -219,18 +219,21 @@ tree nodes stay allowed: they change the selection, not SAP data.
 Exporting a list or grid to a file on this PC runs: the ALV Export menu (`&MB_EXPORT`) with Spreadsheet (`&XXL`),
 Local File (`%PC`) or Download, the classic list's "List > Export > Spreadsheet" and "System > List > Save > Local
 File" (and the German Tabellenkalkulation, Lokale Datei, "Sichern > Lokale Datei"), and the answers of their popups.
-A popup counts as the export's own only when its title is exactly one of them and it holds that dialog's own controls,
-because any application can title a popup "Save As":
+A popup counts as the export's own only by what the popup itself shows: the program of its dynpro (SAP GUI's session
+info while the popup is active) and its own controls. The file dialog and "Export as" take their titles from the
+program that calls them, so for those two the title proves nothing and is not checked. "Save list in file" is SAPLSPO5,
+SAP's general list-choice popup that any program may call with its own title and options, so it needs its title too,
+and none of its options may name a commit (read on A4H, 2026-12-23):
 
-| Popup (EN / DE title) | Its controls |
+| Popup | Proof |
 |---|---|
-| Select Spreadsheet / Tabellenkalkulation auswählen | `usr/radRB_OTHERS` or `usr/cmbG_LISTBOX` |
-| Save As / Speichern unter | `usr/ctxtDY_PATH` and `usr/ctxtDY_FILENAME` |
-| Save list in file / Liste in Datei sichern | the format choice `…SAPLSPO5:0150/radSPOPLI-SELFLAG[0,0]` |
-| Export as / Exportieren als | the file name `…SAPLSALV_GUI_CUL_EXPORT_AS:0512/txtGS_EXPORT-FILE_NAME`, and the destination, which must read Local / Lokal |
+| File dialog ("Save File", any title) | program SAPLSFES, with `usr/ctxtDY_PATH` and `usr/ctxtDY_FILENAME` |
+| Export as (any title) | program SAPLSALV_GUI_CUL_CONFIGURATION, screen 1000 or 1500, the file name `…SAPLSALV_GUI_CUL_EXPORT_AS:0512/txtGS_EXPORT-FILE_NAME`, and the destination, which must read Local / Lokal |
+| Save list in file / Liste in Datei sichern | program SAPLSPO5, the format options `…SAPLSPO5:0150/radSPOPLI-SELFLAG[n,0]`, none naming a commit |
+| Select Spreadsheet / Tabellenkalkulation auswählen | the title, with `usr/radRB_OTHERS` or `usr/cmbG_LISTBOX` (this older dialog was not seen on A4H) |
 
-Their answers run: Continue/Weiter, Generate/Generieren, Replace/Ersetzen, Extend/Erweitern, OK and Enter, and on
-"Export as" also Export to… / Exportieren nach… (Shift+F8). Send, Office and Business Workplace stay refused, and so does
+Their answers run: Continue/Weiter, Generate/Erzeugen, Replace/Ersetzen, Extend/Erweitern, OK and Enter, and on
+"Export as" also Export to… / Exportieren in… (Shift+F8). Send, Office and Business Workplace stay refused, and so does
 the old "Export list object to XXL" popup.
 
 A refusal for something nothing proves safe has the rule `unclassified:<label>`. `--guard legacy` (or
