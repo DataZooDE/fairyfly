@@ -570,6 +570,9 @@ TEST_CASE("strict: an export popup is known by its title and its own controls", 
     // a control with the right name elsewhere on the popup is not the dialog's own
     CHECK(read_only_vkey_rule(0, 1, with_popup(kEn, "Save As", {{"usr/sub/ctxtDY_PATH", ""},
                                                                  {"usr/sub/ctxtDY_FILENAME", ""}})) == "vkey:0");
+    // a radio button named like the first one of any dynpro is no proof of the format choice
+    CHECK(read_only_vkey_rule(0, 1, with_popup(kEn, "Select Spreadsheet", {{"usr/radRB_1", ""}})) == "vkey:0");
+    CHECK(read_only_vkey_rule(0, 1, with_popup(kEn, "Select Spreadsheet", {{"usr/cmbG_LISTBOX", ""}})).empty());
     // the old XXL popup is not recognised any more (no controls known): refused, fail closed
     CHECK(read_only_vkey_rule(0, 1, with_popup(kEn, "Export list object to XXL", kFormatControls)) == "vkey:0");
 }
@@ -597,9 +600,10 @@ TEST_CASE("strict: the Export as dialog exports to a local file only", "[readonl
         CHECK(read_only_vkey_rule(20, 1, c) == "vkey:20");
         CHECK(read_only_vkey_rule(0, 1, c) == "vkey:0");
     }
-    // a popup without a destination field (an older dialog) is judged by its file field alone
+    // without its destination field (unreadable, or a dialog nobody has seen) it is not known to export locally
     const auto no_destination = with_popup(kEn, "Export as", {{kExportAsFile, "x"}});
-    CHECK(read_only_vkey_rule(20, 1, no_destination).empty());
+    CHECK(read_only_vkey_rule(20, 1, no_destination) == "vkey:20");
+    CHECK(read_only_vkey_rule(0, 1, no_destination) == "vkey:0");
     // Shift+F8 is not an answer anywhere else, nor on wnd[0]
     CHECK(read_only_vkey_rule(20, 1, with_popup(kEn, "Save As", kFileDialogControls)) == "vkey:20");
     CHECK(read_only_vkey_rule(20, 0, local) == "vkey:20");
@@ -640,7 +644,8 @@ TEST_CASE("selection screen: one id is enough, the answer is remembered per scre
 
     const auto key = selection_screen_key("A4H", "001", "SAPMV45A", "0102", "Change Sales Order: Initial Screen");
     CHECK_FALSE(key.empty());
-    CHECK(selection_screen_key("", "001", "SAPMV45A", "0102", "t").empty() == false);   // the system may be unread
+    CHECK(selection_screen_key("", "001", "SAPMV45A", "0102", "t").empty());             // no system: never remembered
+    CHECK(selection_screen_key("A4H", "", "SAPMV45A", "0102", "t").empty());             // no client either
     CHECK(selection_screen_key("A4H", "001", "", "0102", "t").empty());                  // no program: never remembered
     CHECK(selection_screen_key("A4H", "001", "SAPMV45A", "", "t").empty());              // no screen number either
     CHECK(key != selection_screen_key("A4H", "001", "SAPMV45A", "0102", "Display Sales Order: Initial Screen"));
@@ -648,20 +653,41 @@ TEST_CASE("selection screen: one id is enough, the answer is remembered per scre
     CHECK(key != selection_screen_key("A4H", "002", "SAPMV45A", "0102", "Change Sales Order: Initial Screen"));
     CHECK(key != selection_screen_key("B4H", "001", "SAPMV45A", "0102", "Change Sales Order: Initial Screen"));
     // the parts cannot run into each other
-    CHECK(selection_screen_key("A", "B", "C", "D", "E") != selection_screen_key("AB", "", "C", "D", "E"));
+    CHECK(selection_screen_key("A", "B", "C", "D", "E") != selection_screen_key("AB", "X", "C", "D", "E"));
+    CHECK(selection_screen_key("A", "BX", "C", "D", "E") != selection_screen_key("AB", "X", "C", "D", "E"));
 
+    // Only "not a selection screen" is remembered: F8 runs only where selection fields are seen now, a dynpro that
+    // hides its fields under the same key cannot inherit an earlier yes. A remembered no can only refuse.
     SelectionScreenMemory memory;
     CHECK_FALSE(memory.recall(key).has_value());
     memory.remember(key, true);
+    CHECK_FALSE(memory.recall(key).has_value());
+    memory.remember(key, false);
     REQUIRE(memory.recall(key).has_value());
-    CHECK(*memory.recall(key));
-    memory.remember(key, false);   // a later answer replaces the earlier one
     CHECK_FALSE(*memory.recall(key));
-    memory.remember("", true);     // an unknown screen is never remembered
+    memory.remember(key, true);    // seen as a selection screen now: the old no is forgotten
+    CHECK_FALSE(memory.recall(key).has_value());
+    memory.remember("", false);    // an unknown screen is never remembered
     CHECK_FALSE(memory.recall("").has_value());
     // bounded: the oldest screens are forgotten
+    memory.remember(key, false);
     for (int i = 0; i < SelectionScreenMemory::kCapacity; ++i)
-        memory.remember(selection_screen_key("A4H", "001", "P" + std::to_string(i), "1000", "t"), true);
+        memory.remember(selection_screen_key("A4H", "001", "P" + std::to_string(i), "1000", "t"), false);
     CHECK_FALSE(memory.recall(key).has_value());
     CHECK(memory.recall(selection_screen_key("A4H", "001", "P0", "1000", "t")).has_value());
+}
+
+// Enter and F8 are main-window keys only when the window is known to be wnd[0]: an unknown index (-1, an active
+// window whose id could not be read) may be a popup.
+TEST_CASE("strict: Enter and F8 to an unknown window are refused", "[readonly][strict][vkey]") {
+    GuardContext selection = kEn;
+    selection.selection_screen = true;
+    CHECK(read_only_vkey_rule(0, 0, kEn).empty());
+    CHECK(read_only_vkey_rule(8, 0, selection).empty());
+    CHECK(read_only_vkey_rule(0, -1, kEn) == "vkey:0");
+    CHECK(read_only_vkey_rule(8, -1, selection) == "vkey:8");
+    CHECK(read_only_vkey_rule(0, -2, kEn) == "vkey:0");
+    // keys that are safe everywhere stay safe
+    CHECK(read_only_vkey_rule(3, -1, kEn).empty());
+    CHECK(read_only_vkey_rule(12, -1, kEn).empty());
 }
