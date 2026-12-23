@@ -586,10 +586,14 @@ TEST_CASE("command handler: Shift+F8 under read-only runs only on the export's E
     rig.engine->active_window = "wnd[1]";
     scripting.guard.language = sap::GuardLanguage::English;
     scripting.guard.popup_title = "Export as";
+    // the dialog is proven by its program and screen (decision 2026-12-23, "program + fields") and its fields
+    scripting.guard.popup_program = "SAPLSALV_GUI_CUL_CONFIGURATION";
+    scripting.guard.popup_screen = "1000";
     const std::string sub = "usr/ssubSUB_CONFIGURATION:SAPLSALV_GUI_CUL_EXPORT_AS:0512/";
     scripting.guard.popup_controls = {{sub + "txtGS_EXPORT-FILE_NAME", "EXPORT"}, {sub + "cmbGS_EXPORT-DESTINATION", "Local"}};
 
-    CHECK(rig.handler->handle_send_key("shift+f8", "wnd[1]", 0).status == Result::Status::Success);
+    REQUIRE(rig.handler->handle_send_key("shift+f8", "wnd[1]", 0).status == Result::Status::Success);
+    REQUIRE_FALSE(scripting.calls.empty());
     CHECK(scripting.calls.back() == "send_key 20 wnd[1]");
     CHECK(rig.handler->handle_send_key("shift+f8", "", 0).status == Result::Status::Success);
     CHECK(scripting.calls.back() == "send_key 20 wnd[1]");
@@ -597,7 +601,10 @@ TEST_CASE("command handler: Shift+F8 under read-only runs only on the export's E
     CHECK(code_of(rig.handler->handle_send_key("shift+f8", "wnd[0]", 0)) == "READ_ONLY_REFUSED");
     scripting.guard.popup_controls[1].second = "Business Workplace";
     CHECK(code_of(rig.handler->handle_send_key("shift+f8", "wnd[1]", 0)) == "READ_ONLY_REFUSED");
-    scripting.guard.popup_title = "Save changes?";
+    scripting.guard.popup_controls[1].second = "Local";
+    scripting.guard.popup_program = "SAPLSPO1";   // another program's popup, whatever its fields and title
+    CHECK(code_of(rig.handler->handle_send_key("shift+f8", "wnd[1]", 0)) == "READ_ONLY_REFUSED");
+    scripting.guard.popup_program = "";             // its program unread: not proven
     CHECK(code_of(rig.handler->handle_send_key("shift+f8", "wnd[1]", 0)) == "READ_ONLY_REFUSED");
     CHECK(scripting.calls.size() == sent);
 }
