@@ -236,7 +236,7 @@ CallCheck deny(const char* code, std::string message) {
 // refused here instead of throwing further down. Returns the problem, empty if none.
 std::string argument_problem(const nlohmann::json& args) {
     if (!args.is_object()) return "the arguments must be an object";
-    for (const char* k : {"code", "element", "id", "element_id", "key", "then_key", "path"})
+    for (const char* k : {"code", "element", "id", "element_id", "key", "then_key", "path", "menu_item", "tree_path", "window"})
         if (args.contains(k) && !args[k].is_string()) return std::string("'") + k + "' must be a string";
     if (args.contains("vkey") && !args["vkey"].is_number_integer()) return "'vkey' must be a whole number";
     if (args.contains("fields")) {
@@ -285,10 +285,13 @@ std::optional<int> parse_vkey(const std::string& text) {  // fairyfly's sap::par
     return std::nullopt;
 }
 
-// read_only_vkey_rule: F1, F3, F4, F7, F8, F12, Shift+F3, the page keys; Enter only on the main window
+// fairyfly's vkey_safe_strict (2026.12.17): F1, F3, F4, F12, Shift+F3, find (71), the page keys; F8 only on the main
+// window (the desktop also needs a selection screen there); Enter only on the main window (a popup's Enter is judged
+// by the desktop that sees the popup, popup_judged_on_desktop). F7 is no longer safe.
 bool vkey_read_only_ok(int vkey, int window_index) {
     switch (vkey) {
-        case 1: case 3: case 4: case 7: case 8: case 12: case 15: case 80: case 81: case 82: case 83: return true;
+        case 1: case 3: case 4: case 12: case 15: case 71: case 80: case 81: case 82: case 83: return true;
+        case 8: return window_index <= 0;
         case 0: return window_index == 0;
         default: return false;
     }
@@ -309,32 +312,134 @@ int window_index(const std::string& lower_id) {
     return any && i < lower_id.size() && lower_id[i] == ']' ? v : -1;
 }
 
+// fairyfly's fold: lower case, '&' accelerators dropped, German umlauts and sharp s in their ASCII spelling (Ä -> ae,
+// ß -> ss), so "Löschen" and "Loeschen" are one word; other UTF-8 bytes stay word characters
+std::string fold(const std::string& text) {
+    std::string out;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c == '&') continue;
+        if (c == 0xC3 && i + 1 < text.size()) {
+            const char* repl = nullptr;
+            switch (static_cast<unsigned char>(text[i + 1])) {
+                case 0x84: case 0xA4: repl = "ae"; break;
+                case 0x96: case 0xB6: repl = "oe"; break;
+                case 0x9C: case 0xBC: repl = "ue"; break;
+                case 0x9F: repl = "ss"; break;
+                default: break;
+            }
+            if (repl) { out += repl; ++i; continue; }
+        }
+        out.push_back(c < 0x80 ? static_cast<char>(std::tolower(c)) : static_cast<char>(c));
+    }
+    return out;
+}
+
 std::vector<std::string> words_of(const std::string& text) {
     std::vector<std::string> w;
     std::string cur;
-    for (unsigned char c : lower(text)) {
-        if (std::isalnum(c)) cur.push_back(static_cast<char>(c));
+    for (unsigned char c : fold(text)) {
+        if (std::isalnum(c) || c >= 0x80) cur.push_back(static_cast<char>(c));
         else if (!cur.empty()) { w.push_back(cur); cur.clear(); }
     }
     if (!cur.empty()) w.push_back(cur);
     return w;
 }
 
-// rule_for_label: the words that name a state-changing action
+bool has_word(const std::vector<std::string>& w, const char* x) { return std::find(w.begin(), w.end(), x) != w.end(); }
+// German compounds end in their verb or noun ("Sofortbuchen"): a German entry matches a whole word or its end
+bool has_de(const std::vector<std::string>& w, const std::string& x) {
+    return std::any_of(w.begin(), w.end(), [&](const std::string& v) { return v.size() >= x.size() && v.compare(v.size() - x.size(), x.size(), x) == 0; });
+}
+
+// fairyfly's commit_rule_for_label: the words that name a state-changing action, in English and German (they hold in
+// every logon language)
 bool label_changes(const std::string& label) {
-    std::string norm;  // '&' accelerators dropped, as the menu matcher does
-    for (char c : label)
-        if (c != '&') norm.push_back(c);
-    const auto w = words_of(norm);
-    auto has = [&](const char* x) { return std::find(w.begin(), w.end(), x) != w.end(); };
-    for (const char* x : {"save", "delete", "release", "stop", "post", "activate", "lock", "unlock", "create"})
-        if (has(x)) return true;
-    if ((has("cancel") && has("job")) || (has("execute") && has("background")) || (has("password") && (has("change") || has("reset")))) return true;
+    const auto w = words_of(label);
+    for (const char* x : {"save", "delete", "release", "stop", "post", "activate", "lock", "unlock", "create", "approve", "reject",
+                          "reverse", "book", "update", "submit", "generate", "send", "transfer", "schedule", "complete", "confirm",
+                          "settle", "bill", "deliver", "archive", "import", "copy", "start", "run"})
+        if (has_word(w, x)) return true;
+    for (const char* x : {"sichern", "speichern", "verbuchen", "buchen", "loeschen", "anlegen", "erfassen", "freigeben", "genehmigen",
+                          "entsperren", "sperren", "stornieren", "aktivieren", "ablehnen", "senden", "versenden", "ausgeben", "drucken",
+                          "starten", "einplanen", "abschliessen", "bestaetigen", "uebernehmen", "kopieren", "abrechnen", "fakturieren", "umbuchen"})
+        if (has_de(w, x)) return true;
+    if (has_word(w, "print") && !has_word(w, "preview")) return true;  // output leaves the system
+    if ((has_word(w, "cancel") && has_word(w, "job")) || (has_word(w, "execute") && has_word(w, "background")) || has_word(w, "hintergrund") ||
+        (has_word(w, "password") && (has_word(w, "change") || has_word(w, "reset"))) ||
+        (has_de(w, "kennwort") && (has_de(w, "aendern") || has_word(w, "zuruecksetzen"))))
+        return true;
     for (std::size_t i = 0; i < w.size(); ++i) {
         if (w[i] != "change") continue;
         const std::string next = i + 1 < w.size() ? w[i + 1] : "";
         if (next != "layout" && next != "view" && next != "variant" && next != "display") return true;
     }
+    return has_de(w, "aendern") && !has_de(w, "layout") && !has_de(w, "ansicht") && !has_de(w, "variante");
+}
+
+// fairyfly's is_export_entry, in either language (the logon language is on the desktop): a list export to a file on
+// the PC ("Spreadsheet...", "Local File", "Tabellenkalkulation", "Lokale Datei"), which changes nothing in SAP
+bool is_export_entry(const std::string& label) {
+    const auto w = words_of(label);
+    return has_word(w, "spreadsheet") || has_word(w, "download") || (has_word(w, "local") && has_word(w, "file")) ||
+           has_de(w, "tabellenkalkulation") || has_de(w, "herunterladen") || (has_word(w, "lokale") && has_word(w, "datei"));
+}
+
+// fairyfly's is_hint_token: key hints that are no content ("Save (F11)", "Strg+Shift+F1")
+bool is_hint_word(const std::string& w) {
+    if (w == "ctrl" || w == "strg" || w == "shift" || w == "umsch" || w == "alt") return true;
+    return w.size() >= 2 && w.size() <= 3 && w[0] == 'f' && std::all_of(w.begin() + 1, w.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+}
+
+// fairyfly's shortcut_rule_for_label: a label naming the Save shortcut ("(Ctrl+S)", "(Strg + S)", "(F11)")
+bool names_save_shortcut(const std::string& label) {
+    std::string squeezed;
+    for (unsigned char c : fold(label))
+        if (!std::isspace(c)) squeezed.push_back(static_cast<char>(c));
+    for (const char* key : {"ctrl+s", "strg+s"})
+        for (auto at = squeezed.find(key); at != std::string::npos; at = squeezed.find(key, at + 1)) {
+            const auto end = at + 6;
+            const bool start_ok = at == 0 || !std::isalnum(static_cast<unsigned char>(squeezed[at - 1]));
+            const bool end_ok = end >= squeezed.size() || !std::isalnum(static_cast<unsigned char>(squeezed[end]));
+            if (start_ok && end_ok) return true;
+        }
+    return has_word(words_of(label), "f11");
+}
+
+// a label the desktop refuses by its words or its shortcut, whatever the screen
+bool label_or_shortcut_changes(const std::string& label) { return label_changes(label) || names_save_shortcut(label); }
+
+std::vector<std::string> segments(const std::string& path, char sep) {
+    std::vector<std::string> out;
+    for (std::size_t a = 0; a <= path.size();) {
+        auto b = path.find(sep, a);
+        if (b == std::string::npos) b = path.size();
+        if (auto seg = trim(path.substr(a, b - a)); !seg.empty()) out.push_back(seg);  // empty segments are dropped
+        a = b + 1;
+    }
+    return out;
+}
+
+// fairyfly's read_only_menu_path_rule: every segment by the commit words and the Save shortcut, except a bare Save
+// (key hints aside) before a list export ("List > Save > Local File", "Liste > Sichern (Strg+S) > Lokale Datei")
+bool menu_path_changes(const std::string& path) {
+    const auto segs = segments(path, '/');
+    const bool exports = !segs.empty() && is_export_entry(segs.back());
+    for (std::size_t i = 0; i < segs.size(); ++i) {
+        std::vector<std::string> content;
+        for (auto& w : words_of(segs[i]))
+            if (!is_hint_word(w)) content.push_back(w);
+        const bool bare_save = content.size() == 1 && (content[0] == "save" || content[0] == "sichern" || content[0] == "speichern");
+        if (exports && i + 1 < segs.size() && bare_save) continue;
+        if (label_or_shortcut_changes(segs[i])) return true;
+    }
+    return false;
+}
+
+// a tree path "Sales > Orders > Delete": its node texts are labels like any other (fairyfly judges the opened item)
+bool tree_path_changes(const std::string& path) {
+    for (const auto& seg : segments(path, '>'))
+        if (label_or_shortcut_changes(seg)) return true;
     return false;
 }
 
@@ -384,54 +489,81 @@ bool is_menu_bar_item(const std::string& raw) {
     return false;
 }
 
+// What the mirror refuses, and whether only because the step may answer a popup (a button of a popup window, Enter on
+// a popup): a desktop whose guard judges the popup on the screen (proto::kCapPopupGuard) decides those itself.
+struct Refusal {
+    bool refused = false;
+    bool popup_only = false;
+};
+Refusal refuse(bool popup_only) { return Refusal{true, popup_only}; }
+
 // matched_read_only_rule on the id alone (the element's type and label are on the screen)
-bool element_id_changes(const std::string& raw) {
+Refusal element_id_refusal(const std::string& raw) {
     const std::string id = lower(trim(raw));
     for (const char* frag : {"&delete", "&save", "&release"})
-        if (id.find(frag) != std::string::npos) return true;
+        if (id.find(frag) != std::string::npos) return refuse(false);
     auto at = [&](const std::string& what) { return id_has(id, what); };
-    if (is_save_button(id)) return true;  // the standard Save button
+    const bool popup = window_index(canonical_id(id)) > 0;
+    // the standard Save button; on a popup the same position is an answer (Replace in SAP GUI's file dialog)
+    if (is_save_button(id)) return refuse(popup);
     // a button of a popup: Yes/OK confirm whatever the dialog asks; only the standard Cancel is known to be safe here
     const auto leaf = id.substr(id.find_last_of('/') == std::string::npos ? 0 : id.find_last_of('/') + 1);
-    if (window_index(id) > 0 && leaf.rfind("btn", 0) == 0 && !at("tbar[0]/btn[12]")) return true;
-    return false;
+    if (popup && leaf.rfind("btn", 0) == 0 && !at("tbar[0]/btn[12]")) return refuse(true);
+    return {};
 }
 
-bool read_only_refuses(const std::string& tool, const nlohmann::json& args) {
+bool element_id_changes(const std::string& raw) { return element_id_refusal(raw).refused; }
+
+Refusal read_only_refusal(const std::string& tool, const nlohmann::json& args) {
     auto str = [&](const char* k) { return args.contains(k) && args[k].is_string() ? args[k].get<std::string>() : std::string(); };
     if (tool == "gui_key_send") {
         auto v = parse_vkey(str("key"));
-        if (!v) return false;  // not a key: fairyfly refuses it as an invalid argument
+        if (!v) return {};  // not a key: fairyfly refuses it as an invalid argument
         const std::string w = lower(trim(str("window")));
-        return !vkey_read_only_ok(*v, w.empty() || w == "@active" ? -1 : window_index(w));
+        const int index = w.empty() || w == "@active" ? -1 : window_index(w);
+        if (vkey_read_only_ok(*v, index)) return {};
+        // Enter to the active window or a popup: the desktop sees which. Shift+F8 (20) to a popup: Export to... of the
+        // list export's "Export as" dialog, which fairyfly allows there only (2026.12.23)
+        return refuse((*v == 0 || *v == 20) && index != 0);
     }
     // cleanup deletes the saved connection files fairyfly considers stale: anything but an explicit false deletes
-    if (tool == "gui_connection_list") return args.contains("cleanup") && !(args["cleanup"].is_boolean() && !args["cleanup"].get<bool>());
+    if (tool == "gui_connection_list") {
+        if (args.contains("cleanup") && !(args["cleanup"].is_boolean() && !args["cleanup"].get<bool>())) return refuse(false);
+        return {};
+    }
     if (tool == "gui_popup_close") {  // always acts on a popup: Enter there confirms
+        // fairyfly judges this tool without the popup's title (default context), so its Enter is refused there on every
+        // popup, the list export's included: no step for the desktop to decide (its export takes the buttons or Enter)
         const int64_t v = args.contains("vkey") ? args["vkey"].get<int64_t>() : 12;
-        return v < 0 || v > 99 || !vkey_read_only_ok(int(v), 1);
+        if (v >= 0 && v <= 99 && vkey_read_only_ok(int(v), 1)) return {};
+        return refuse(false);
     }
-    if (tool == "gui_menu_select") {
-        const std::string path = str("path");
-        for (std::size_t a = 0; a <= path.size();) {
-            auto b = path.find('/', a);
-            if (b == std::string::npos) b = path.size();
-            if (label_changes(path.substr(a, b - a))) return true;
-            a = b + 1;
+    if (tool == "gui_menu_select") return menu_path_changes(str("path")) ? refuse(false) : Refusal{};
+    if (tool == "gui_element_click") {
+        // a grid toolbar menu entry (fairyfly 2026.12.17) or a tree context menu entry, by its text or function code
+        if (label_or_shortcut_changes(str("menu_item"))) return refuse(false);
+        if (tree_path_changes(str("tree_path"))) return refuse(false);
+        Refusal r;
+        for (const char* k : {"element", "id", "element_id"}) {
+            const auto one = element_id_refusal(str(k));
+            if (!one.refused) continue;
+            r.popup_only = r.refused ? r.popup_only && one.popup_only : one.popup_only;
+            r.refused = true;
         }
-        return false;
+        return r;
     }
-    if (tool == "gui_element_click")
-        for (const char* k : {"element", "id", "element_id"})
-            if (element_id_changes(str(k))) return true;
-    return false;
+    return {};
 }
+
+bool read_only_refuses(const std::string& tool, const nlohmann::json& args) { return read_only_refusal(tool, args).refused; }
 
 // One step: the call itself, or one item of a batch.
 CallCheck check_step(const Grants& g, const std::string& tool, const nlohmann::json& args) {
     if (auto p = argument_problem(args); !p.empty()) return deny("ARGUMENT_INVALID", tool + ": " + p);
     CallCheck r;
-    r.read_only_refused = read_only_refuses(tool, args);
+    const auto refusal = read_only_refusal(tool, args);
+    r.read_only_refused = refusal.refused;
+    r.popup_judged_on_desktop = refusal.refused && refusal.popup_only;
     if (tool == "gui_transaction_start" && !tcode_allowed(g.tcodes, args.value("code", std::string()))) {
         r.code = "TCODE_DENIED";
         r.message = "this transaction is not allowed for you";
@@ -504,6 +636,7 @@ CallCheck check_call(const Grants& g, const std::string& tool, const nlohmann::j
     if (!is_batch(tool)) return check_step(g, tool, args);
     const bool reads_only = tool == "gui_batch_read";
     CallCheck r;
+    bool hard_refusal = false;  // a step the mirror refuses for more than a possible popup answer
     auto bad = [&](const std::string& msg) { return deny("BATCH_INVALID", msg); };
     if (!args.is_object() || !args.contains("items") || !args["items"].is_array() || args["items"].empty() ||
         args["items"].size() > kMaxBatchItems)
@@ -537,10 +670,16 @@ CallCheck check_call(const Grants& g, const std::string& tool, const nlohmann::j
         if (!step.ok()) return deny(step.code.c_str(), at + step.message);
         r.writes = r.writes || step.writes;
         r.read_only_refused = r.read_only_refused || step.read_only_refused;
+        hard_refusal = hard_refusal || (step.read_only_refused && !step.popup_judged_on_desktop);
         r.steps.push_back(t);
         if (std::find(r.tools.begin(), r.tools.end(), t) == r.tools.end()) r.tools.push_back(t);
     }
+    r.popup_judged_on_desktop = r.read_only_refused && !hard_refusal;
     return r;
+}
+
+bool needs_write_grant(const CallCheck& c, bool desktop_judges_popups) {
+    return c.writes || (c.read_only_refused && !(desktop_judges_popups && c.popup_judged_on_desktop));
 }
 
 bool tcode_safe_key(const std::string& key) {

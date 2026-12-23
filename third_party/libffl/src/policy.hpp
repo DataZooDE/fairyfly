@@ -88,10 +88,20 @@ struct CallCheck {
     std::vector<std::string> steps;  // every step tool of a batch, in order (for the audit record)
     bool writes = false;  // a gui_element_fill, on its own or as a step
     bool read_only_refused = false;  // a step fairyfly's read-only guard refuses (keys, popups, menus, buttons): needs a write grant
+    // every step the mirror refuses may only answer a popup (a popup's button, Enter on a popup): a desktop whose guard
+    // judges the popup on its screen (proto::kCapPopupGuard) decides those under a read-only grant (needs_write_grant).
+    // Still a change (read_only_refused): under a write grant the person is asked as before.
+    bool popup_judged_on_desktop = false;
     bool ok() const { return code.empty(); }
 };
 constexpr std::size_t kMaxBatchItems = 20;
 CallCheck check_call(const Grants& g, const std::string& tool, const nlohmann::json& args);
+
+// A fill, or a step fairyfly's read-only guard refuses, runs only under a write grant; except, on a desktop whose guard
+// judges popups on the screen (fairyfly 2026.12.17, proto::kCapPopupGuard), steps refused only because they may answer
+// a popup: that desktop runs them with its read-only guard on and refuses what the popup does not allow (the list
+// export's format and file dialogs are allowed, any other popup's Yes is not).
+bool needs_write_grant(const CallCheck& c, bool desktop_judges_popups);
 
 // fairyfly's --tcode key rule: keys that stay in the open transaction (Enter, F4, F8, the page keys, as names or VKeys)
 bool tcode_safe_key(const std::string& key);
