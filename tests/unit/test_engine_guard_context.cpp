@@ -243,3 +243,58 @@ TEST_CASE("engine guard context: the legacy guard reads nothing", "[engine][guar
     CHECK(c.popup_program.empty());
     CHECK(c.language == GuardLanguage::Unknown);
 }
+
+// ComAutomationEngine::check_action_preconditions (crew review 2026-12-23, F8): an action below a modal popup is
+// refused, and under the popup check an active window that cannot be read leaves the guard not knowing which window
+// it judges.
+TEST_CASE("engine preconditions: an action below a modal popup is refused", "[engine][guard][popup]") {
+    GuardScene scene;
+    scene.popup(L"Save list in file...", L"SAPLSPO5", 100);
+    auto engine = scene.engine();
+    const auto below = engine->check_action_preconditions("wnd[0]/tbar[0]/btn[11]", true);
+    REQUIRE(below);
+    CHECK(below->error["code"] == "POPUP_OPEN");
+    CHECK(below->error["popup"]["window"] == "wnd[1]");
+    CHECK(below->error["popup"]["title"] == "Save list in file...");
+    CHECK(below->error["target"] == "wnd[0]/tbar[0]/btn[11]");
+    // the popup's own elements, and targets that follow the active window, pass
+    CHECK_FALSE(engine->check_action_preconditions("wnd[1]/tbar[0]/btn[0]", true));
+    CHECK_FALSE(engine->check_action_preconditions("@active/tbar[0]/btn[0]", true));
+    CHECK_FALSE(engine->check_action_preconditions("", true));
+    // without the popup check (write mode decides itself) nothing is refused
+    CHECK_FALSE(engine->check_action_preconditions("wnd[0]/tbar[0]/btn[11]", false));
+}
+
+TEST_CASE("engine preconditions: the main window active lets wnd[0] actions run", "[engine][guard][popup]") {
+    GuardScene scene;
+    auto engine = scene.engine();
+    CHECK_FALSE(engine->check_action_preconditions("wnd[0]/tbar[0]/btn[3]", true));
+    CHECK_FALSE(engine->check_action_preconditions("", true));
+}
+
+TEST_CASE("engine preconditions: an active window that cannot be read is unknown for every target",
+          "[engine][guard][popup]") {
+    SECTION("its id reads empty") {
+        GuardScene scene;
+        auto* popup = scene.popup(L"Post document?", L"SAPLSPO1", 300);
+        popup->strings[L"Id"] = L"";
+        auto engine = scene.engine();
+        for (const char* target : {"", "@active/tbar[0]/btn[0]", "wnd[0]/tbar[0]/btn[11]", "wnd[1]/usr/btnSPOP-OPTION1"}) {
+            INFO(target);
+            const auto r = engine->check_action_preconditions(target, true);
+            REQUIRE(r);
+            CHECK(r->error["code"] == "POPUP_STATE_UNKNOWN");
+            CHECK(r->error["target"] == target);
+        }
+        // write mode does not ask
+        CHECK_FALSE(engine->check_action_preconditions("", false));
+    }
+    SECTION("there is no active window") {
+        GuardScene scene;
+        auto engine = scene.engine();
+        scene.session->dispatches.erase(L"ActiveWindow");
+        const auto r = engine->check_action_preconditions("@active/tbar[0]/btn[0]", true);
+        REQUIRE(r);
+        CHECK(r->error["code"] == "POPUP_STATE_UNKNOWN");
+    }
+}
