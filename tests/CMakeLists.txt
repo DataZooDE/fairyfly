@@ -60,6 +60,7 @@ add_executable(unit_tests
     unit/test_unique_handle.cpp
     unit/test_http_probe.cpp
     unit/test_engine_actions.cpp
+    unit/test_engine_guard_context.cpp
     unit/test_hang_detector.cpp
     unit/test_hang_watch.cpp
     unit/test_fill_gaps.cpp
