@@ -596,3 +596,66 @@ TEST_CASE("A saved connection records the SAP system, client and user it was att
     }
     fs::remove_all(temp_dir);
 }
+
+// Live 2026-12-23: a `session attach` of the session the MCP server already used (same path, same server session key,
+// same SAP logon) gave the file a new cache generation, so the server's default connection answered
+// SESSION_TARGET_CHANGED until someone attached again. The generation tells a re-created or re-used file apart; the
+// same live SAP session and logon is not a new file.
+TEST_CASE("Re-attaching the same SAP session and logon keeps the cache generation", "[connection_manager][reattach]") {
+    const fairyfly::test::TempDir temp_dir_guard("cm-keep-generation");
+    ConnectionManager manager(temp_dir_guard.path().string());
+    const std::string path = "/app/con[0]/ses[0]";
+    const ConnectionIdentity logon{"A4H", "001", "DEVELOPER"};
+    const auto first = manager.create_or_update_connection(path, "/app/con[0]", "Bigfox", "route", "SAP", "key:0", logon);
+    REQUIRE_FALSE(first.cache_generation.empty());
+
+    SECTION("the same session and logon") {
+        const auto again = manager.create_or_update_connection(path, "/app/con[0]", "Bigfox", "route", "Other title",
+                                                               "key:0", logon);
+        CHECK(again.id == first.id);
+        CHECK(again.cache_generation == first.cache_generation);
+        CHECK(manager.load_connection(first.id)->cache_generation == first.cache_generation);
+        CHECK(manager.load_connection(first.id)->window_title == "Other title");   // the rest is still updated
+        CHECK_NOTHROW(manager.touch_connection(first));                             // a holder of the old copy still matches
+    }
+    SECTION("another user logged on in the same session") {
+        const auto other = manager.create_or_update_connection(path, "/app/con[0]", "Bigfox", "route", "SAP", "key:0",
+                                                               ConnectionIdentity{"A4H", "001", "OTHER"});
+        CHECK(other.id == first.id);
+        CHECK(other.cache_generation != first.cache_generation);
+    }
+    SECTION("another client") {
+        const auto other = manager.create_or_update_connection(path, "/app/con[0]", "Bigfox", "route", "SAP", "key:0",
+                                                               ConnectionIdentity{"A4H", "100", "DEVELOPER"});
+        CHECK(other.cache_generation != first.cache_generation);
+    }
+    SECTION("the logon could not be read") {
+        const auto unknown = manager.create_or_update_connection(path, "/app/con[0]", "Bigfox", "route", "SAP", "key:0",
+                                                                 ConnectionIdentity{"A4H", "001", ""});
+        CHECK(unknown.cache_generation != first.cache_generation);
+        const auto none = manager.create_or_update_connection(path, "/app/con[0]", "Bigfox", "route", "SAP", "key:0");
+        CHECK(none.cache_generation != unknown.cache_generation);
+    }
+}
+
+TEST_CASE("Without a server session key or a recorded logon every attach is a new generation", "[connection_manager][reattach]") {
+    const fairyfly::test::TempDir temp_dir_guard("cm-rotate-generation");
+    ConnectionManager manager(temp_dir_guard.path().string());
+    const std::string path = "/app/con[0]/ses[0]";
+    const ConnectionIdentity logon{"A4H", "001", "DEVELOPER"};
+    SECTION("no server session key: the path alone does not prove the same session") {
+        const auto first = manager.create_or_update_connection(path, "/app/con[0]", "Bigfox", "route", "SAP", "", logon);
+        const auto again = manager.create_or_update_connection(path, "/app/con[0]", "Bigfox", "route", "SAP", "", logon);
+        CHECK(again.id == first.id);
+        CHECK(again.cache_generation != first.cache_generation);
+    }
+    SECTION("the saved file has no logon (written before identities were recorded, or unreadable then)") {
+        const auto first = manager.create_or_update_connection(path, "/app/con[0]", "Bigfox", "route", "SAP", "key:0");
+        const auto again = manager.create_or_update_connection(path, "/app/con[0]", "Bigfox", "route", "SAP", "key:0", logon);
+        CHECK(again.id == first.id);
+        CHECK(again.cache_generation != first.cache_generation);
+        // from now on the logon is recorded: the next same attach keeps it
+        const auto third = manager.create_or_update_connection(path, "/app/con[0]", "Bigfox", "route", "SAP", "key:0", logon);
+        CHECK(third.cache_generation == again.cache_generation);
+    }
+}

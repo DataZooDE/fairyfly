@@ -527,7 +527,16 @@ Connection ConnectionManager::create_or_update_connection(
     if (existing.has_value()) {
         // Update existing connection
         conn = existing.value();
-        conn.cache_generation = new_cache_generation();
+        // The generation tells a re-created or re-used file apart. The same live SAP session (path and server
+        // session key) with the same recorded logon is not a new file: a new generation would turn every other
+        // process's default for it into SESSION_TARGET_CHANGED (live 2026-12-23). Anything less certain rotates.
+        const ConnectionIdentity& recorded = existing->identity;
+        const bool same_session_and_logon =
+            !server_session_key.empty() && existing->server_session_key == server_session_key &&
+            identity.complete() && recorded.complete() && identity.system == recorded.system &&
+            identity.client == recorded.client && identity.user == recorded.user &&
+            !existing->cache_generation.empty();
+        if (!same_session_and_logon) conn.cache_generation = new_cache_generation();
         conn.connection_description = description;
         conn.server_session_key = server_session_key;
         conn.connection_string = connection_string;

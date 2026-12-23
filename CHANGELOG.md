@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Attaching a SAP session that another fairyfly process already uses (a CLI `session attach`, the tray, the link,
+  a second MCP client) no longer breaks that process's default connection with `SESSION_TARGET_CHANGED`. The saved
+  connection keeps its identity when it is the same SAP session (server session key) with the same system, client
+  and user; any other change still gives it a new one.
 - Tray menus: the greyed-out version line now sits below "Check for updates (console)".
 - libffl from the gateway's main (7c8ef53): the `LOCAL_WRITE_MODE` refusal now says "restart fairyfly with
   `--read-only` (or `FAIRYFLY_READ_ONLY=1`)" instead of "without --allow-write" (gateway #406). Only the standalone
