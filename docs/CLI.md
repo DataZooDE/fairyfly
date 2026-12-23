@@ -185,7 +185,9 @@ checks what SAP GUI does not report through scripting:
   `POPUP_OPEN` with `error.popup` (window, title): SAP accepts such an action and silently ignores it. Address the
   popup (`@active/...`) or close it. `transaction start` and `popup close` check only for native dialogs.
   When SAP GUI cannot say which window is active, `--read-only` refuses the action with `POPUP_STATE_UNKNOWN`
-  (the guard could not know which window it judges); write mode runs it.
+  (the guard could not know which window it judges), also for a key or click to the active window (`""`, `@active`);
+  write mode runs it. Under `--read-only` a key or click to the active window goes to the window the guard judged
+  (`wnd[N]`), so a popup that opens in between is not answered by it.
 
 `screen read` adds two fields when they apply: `main_screen` (transaction, program, screen number and title of the
 screen under an open popup, as read last without a popup; GuiSessionInfo describes the popup itself; left out when

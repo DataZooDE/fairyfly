@@ -54,6 +54,15 @@ bool owner_bound_session_matches(const Connection& saved, const audit::SapFacts&
         std::all_of(handle.begin(), handle.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
 }
 
+std::string CommandHandler::concrete_window(const std::string& id) const {
+    const bool active = id.empty() || id.rfind("@active", 0) == 0;
+    if (!active) return id;
+    const int index = engine_->get_active_window_id().get_index();
+    if (index < 0) return id.empty() ? std::string() : id;   // unknown: the popup check refuses it under --read-only
+    const std::string window = "wnd[" + std::to_string(index) + "]";
+    return id.empty() ? window : window + id.substr(7);
+}
+
 std::string CommandHandler::expand_active(const std::string& path) const {
     if (path.rfind("@active", 0) != 0) return path;  // asks SAP for the active window only when needed
     return sap::expand_active_window_prefix(path, engine_->get_active_window_id().id);
@@ -1429,6 +1438,14 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
     auto conn_result = resolve_and_validate_connection(connection_id);
     if (conn_result.status != ResultT<Connection>::Status::Success) {
         return result_from_error(conn_result);
+    }
+    // Under --read-only the click goes to the window the guard judges: @active is resolved once (crew review
+    // 2026-12-23), so a later resolution cannot land on a popup the guard did not see
+    if (read_only_ && element_id.rfind("@active", 0) == 0) {
+        const std::string concrete = concrete_window(element_id);
+        if (concrete.rfind("@active", 0) != 0)
+            return handle_click(concrete, connection_id, wait_for_window, timeout_ms, node_key_raw, tree_action,
+                                menu_item_raw, row, column, doubleclick);
     }
     if (auto blocked = action_preconditions(element_id)) return *blocked;
 

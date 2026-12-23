@@ -144,7 +144,11 @@ std::optional<std::string> popup_block_reason(int active_index, const std::strin
            std::to_string(target_index) + "]: SAP would ignore an action on the window below it";
 }
 
-std::optional<std::string> popup_state_unknown_reason(std::optional<int>) { return std::nullopt; }
+std::optional<std::string> popup_state_unknown_reason(std::optional<int> active_index) {
+    if (!active_index) return "SAP GUI reports no active window";
+    if (*active_index < 0) return "the active window's id could not be read";
+    return std::nullopt;
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Hidden toolbar buttons

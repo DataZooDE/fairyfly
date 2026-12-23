@@ -2074,10 +2074,14 @@ std::optional<Result> ComAutomationEngine::check_action_preconditions(const std:
         if (auto blocked = blocking_dialog_error(current_session_, current_connection_)) return blocked;
         if (!popup_check) return std::nullopt;
         const int target_index = target_window_index(target);
-        if (target_index < 0) return std::nullopt;
+        // read for every target: "" and @active follow the active window, so an unreadable one leaves the guard
+        // not knowing which window it judges
         auto active = current_session_->get_active_window();
-        if (!active) return popup_state_unknown(target, "SAP GUI reports no active window");
-        const int active_index = WindowId(active->get_id()).get_index();
+        const std::optional<int> read_index =
+            active ? std::optional<int>(WindowId(active->get_id()).get_index()) : std::nullopt;
+        if (auto why = popup_state_unknown_reason(read_index)) return popup_state_unknown(target, *why);
+        if (target_index < 0) return std::nullopt;
+        const int active_index = *read_index;
         std::string type;
         try { type = active->get_type(); } catch (const std::exception&) {}
         const auto reason = popup_block_reason(active_index, type, target_index);
@@ -2096,7 +2100,7 @@ std::optional<Result> ComAutomationEngine::check_action_preconditions(const std:
     } catch (const std::exception& e) {
         spdlog::debug("check_action_preconditions|failed|error={}", e.what());
         // the caller decides: refused under --read-only, ignored in write mode (CommandHandler::action_preconditions)
-        if (popup_check && target_window_index(target) >= 0) return popup_state_unknown(target, e.what());
+        if (popup_check) return popup_state_unknown(target, e.what());
         return std::nullopt;
     }
 }
