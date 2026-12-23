@@ -34,6 +34,7 @@ These work before and after the command: `fairyfly screen read --read-only` is t
 |---|---|
 | `--output json\|markdown\|toon` | Result format. JSON is the default; Markdown is easy to read; TOON is a compact text format for LLMs. Errors use the same format. |
 | `--read-only` | Refuse state-changing actions (see [Read-only guard](#read-only-guard)). Also `FAIRYFLY_READ_ONLY=1`. |
+| `--guard strict\|legacy` | How the read-only guard decides: `strict` (default) refuses what it cannot prove safe, `legacy` uses the old deny list. Also `FAIRYFLY_GUARD`. |
 | `--log-level LEVEL`, `-v` | Log verbosity on stderr (`error` is the default; `info`, `debug`; `-v` = debug). |
 | `--verbose-errors` | Add detailed suggestions to error results. |
 | `--no-sap-startup` | Do not start and log on to the default SAP system (`fairyfly session default NAME`) when a command needs a session and none is open. Automatic startup is on by default since 2026.12; `--allow-sap-startup` is still accepted and has no effect. See [On-demand startup](MCP.md#on-demand-startup). |
@@ -188,22 +189,57 @@ screen read --only fields
 ## Read-only guard
 
 `--read-only` (or `FAIRYFLY_READ_ONLY=1`) refuses state-changing actions with `READ_ONLY_REFUSED`. The error names the
-element, its text and tooltip and the rule that matched. Refused are:
+element, its text and tooltip and the rule that matched.
 
-- buttons, menus and toolbar entries for Save, Delete, Release, Stop, Post, Activate, Lock/Unlock, Create, Change,
-  Cancel job and Execute in background, ids containing `&DELETE`, `&SAVE`, `&RELEASE` or `tbar[0]/btn[11]`, and
-  synthetic toolbar buttons judged by their tooltip or text;
-- `key send` and `popup close` outside an allowlist (F1, F3, F4, F7, F8, F12, Shift+F3, the page keys, and Enter on
-  the main window only; Enter while a popup is open is refused);
-- grid and tree double-clicks whose element or cell text matches those words, tree context-menu items, and
-  `menu select` paths (the resolved menu text is checked again);
-- `element fill`, unless `--allow-fill` is given.
+Since 2026-12-17 the guard **fails closed** (`--guard strict`, the default). A button, menu entry, toolbar button or
+key runs only when something proves it safe:
 
-Navigation stays allowed: `transaction start`, Back, Refresh, Display, Details, job logs, selecting grid rows and
-double-clicking, and the allowlisted keys (F8 executes a report). Clicks on check boxes and radio buttons stay
-allowed too and change their selection. The text rules use English words, so with another logon language only the
-id-based rules apply. A double-click can still start an application action that the guard cannot see, so read-only
-mode is a strong guard rail, not a guarantee. SAP authorizations remain the real limit. See
+- a safe key or standard toolbar position: Enter (main window only), F1, F3, F4, F12, Shift+F3, Ctrl+F (find) and the
+  page keys; `tbar[0|1]/btn[N]` counts as function key N;
+- F8 and Execute only on a report selection screen (parameters or select-options on `wnd[0]/usr`; seen on the screen every time, while a screen that has none is remembered by system, client, program, screen number and title);
+- a safe ALV function code of a grid toolbar button (`&MB_FILTER`, `&FIND`, `&SORT_ASC`, `&DETAIL`, `&REFRESH`, ...);
+- a safe word in the session's logon language, English or German (Display/Anzeigen, Find/Suchen, Refresh/Aktualisieren,
+  Details, Overview/Übersicht, Back/Zurück, Help/Hilfe, Sort, Filter, Job log, Spool, ...). Cancel/Abbrechen and
+  Exit/Beenden count only alone ("Cancel billing document" reverses one). In another logon language no word proves
+  anything;
+- a button of a screen whose title says it only displays ("Display Sales Order", "Kundenauftrag anzeigen").
+
+Commit words always refuse, in English and German and whatever the logon language: Save/Sichern/Speichern,
+Delete/Löschen, Post/Buchen/Verbuchen, Release/Freigeben, Create/Anlegen/Erfassen, Change/Ändern (not Change layout,
+view or variant), Approve/Genehmigen, Lock/Sperren, Cancel job, Execute in background/Im Hintergrund, and more. So do a
+Save shortcut in a tooltip ("(Ctrl+S)", "(Strg+S)", "(F11)"), ids containing `&DELETE`, `&SAVE`, `&RELEASE` or
+`tbar[0]/btn[11]`, and every answer of a popup that is not No, Cancel, Close, Back, Help or Details.
+
+Also refused: grid and tree double-clicks whose element or cell text holds a commit word (the cell text is content,
+so other text runs), tree context-menu items and `menu select` paths that are not proven safe (every segment is
+checked for commit words, the entry that runs must be proven safe, and the resolved menu text is checked again), and
+`element fill` unless `--allow-fill` is given. Check boxes, radio buttons, tabs, combo boxes, selecting grid rows and
+tree nodes stay allowed: they change the selection, not SAP data.
+
+Exporting a list or grid to a file on this PC runs: the ALV Export menu (`&MB_EXPORT`) with Spreadsheet (`&XXL`),
+Local File (`%PC`) or Download, the classic list's "List > Export > Spreadsheet" and "System > List > Save > Local
+File" (and the German Tabellenkalkulation, Lokale Datei, "Sichern > Lokale Datei"), and the answers of their popups.
+A popup counts as the export's own only by what the popup itself shows: the program of its dynpro (SAP GUI's session
+info while the popup is active) and its own controls. The file dialog and "Export as" take their titles from the
+program that calls them, so for those two the title proves nothing and is not checked. "Save list in file" is SAPLSPO5,
+SAP's general list-choice popup that any program may call with its own title and options, so it needs its title too,
+and none of its options may name a commit (read on A4H, 2026-12-23):
+
+| Popup | Proof |
+|---|---|
+| File dialog ("Save File", any title) | program SAPLSFES, with `usr/ctxtDY_PATH` and `usr/ctxtDY_FILENAME` |
+| Export as (any title) | program SAPLSALV_GUI_CUL_CONFIGURATION, screen 1000 or 1500, the file name `…SAPLSALV_GUI_CUL_EXPORT_AS:0512/txtGS_EXPORT-FILE_NAME`, and the destination, which must read Local / Lokal |
+| Save list in file / Liste in Datei sichern | program SAPLSPO5, the format options `…SAPLSPO5:0150/radSPOPLI-SELFLAG[n,0]`, none naming a commit |
+| Select Spreadsheet / Tabellenkalkulation auswählen | the title, with `usr/radRB_OTHERS` or `usr/cmbG_LISTBOX` (this older dialog was not seen on A4H) |
+
+Their answers run: Continue/Weiter, Generate/Erzeugen, Replace/Ersetzen, Extend/Erweitern, OK and Enter, and on
+"Export as" also Export to… / Exportieren in… (Shift+F8). Send, Office and Business Workplace stay refused, and so does
+the old "Export list object to XXL" popup.
+
+A refusal for something nothing proves safe has the rule `unclassified:<label>`. `--guard legacy` (or
+`FAIRYFLY_GUARD=legacy`) restores the deny list in use before 2026-12-17 (English words only, everything else allowed)
+for now; it will be removed. A double-click can still start an application action that the guard cannot see, so
+read-only mode is a strong guard rail, not a guarantee. SAP authorizations remain the real limit. See
 [SECURITY.md](SECURITY.md#read-only-guard-mode-and-write-mode).
 
 ## Credentials and logon
@@ -333,6 +369,7 @@ them the same way.
 | Variable | Effect |
 |---|---|
 | `FAIRYFLY_READ_ONLY=1` | Read-only guard for every command; hard cap for the MCP server |
+| `FAIRYFLY_GUARD=legacy` | The read-only guard's old deny list instead of the fail-closed rules (temporary) |
 | `FAIRYFLY_AUDIT`, `FAIRYFLY_AUDIT_FILE` | Audit trail on/off/required and its path |
 | `FAIRYFLY_MCP_AUDIT_RETENTION_DAYS` | Delete monthly audit files older than this many days (`mcp`, `link run`; [Audit retention](#audit-retention)) |
 | `FAIRYFLY_SCREEN_READER=auto\|bulk\|legacy` | How `screen read` gathers the screen |

@@ -7,6 +7,32 @@
   `--read-only` (or `FAIRYFLY_READ_ONLY=1`)" instead of "without --allow-write" (gateway #406). Only the standalone
   `ffy-link` next to a local MCP server answers it; the desktop's own link applies read-only per call.
 
+### The read-only guard fails closed
+
+- Exporting a list or grid to a local file still runs under `--read-only`: the ALV Export menu with Spreadsheet,
+  Local File or Download, the classic list's "Save > Local File", and the answers of the export's own popups, including
+  the "Export as" dialog of current SAP GUI. A popup counts as the export's own only by its program and its own
+  controls (the file dialog SAPLSFES with its path and file name, for example), in English and German alike, and
+  "Export as" only when its destination reads Local.
+  See docs/CLI.md.
+- With `--read-only` and in the MCP server's read-only mode, a button, menu entry, toolbar button or key now runs
+  only when something proves it safe: a standard key or toolbar position, a safe ALV function code, a safe word in
+  the session's logon language (English or German), or a screen whose title says it only displays. Before, the guard
+  refused only English deny words and allowed everything else, so German buttons such as Sichern or Buchen ran.
+- Commit words in English and German and Save shortcuts in tooltips ("(Ctrl+S)", "(Strg+S)", "(F11)") always refuse,
+  whatever the logon language. F8 and Execute run only on report selection screens; F7 is no longer allowed by
+  default; Ctrl+F (find) is.
+- Refusals of unproven actions carry the rule `unclassified:<label>`. `--guard legacy` / `FAIRYFLY_GUARD=legacy`
+  restores the old deny list for now.
+- A standard toolbar position is judged as its function key: one that is not safe runs only when its own label
+  proves it, never because the screen only displays. The display-screen rule covers plain buttons only, not menus,
+  hotspots or grid function codes.
+- Hotspot and list labels (a click sends F2) are judged like buttons: a classic list line or an F4 list entry is
+  refused unless its text proves it safe, as `key send F2` already was.
+- Popup answers dismiss only when every word of them does ("Cancel", "Nein"; not "Close period"). Commit words now
+  include sending, printing, scheduling, transfer, completion and billing verbs (EN/DE). F8 and Execute on a
+  selection screen are refused when the title names a commit ("Belege buchen").
+
 ## 2026.12.08
 
 Easy start (owner decision 2026-12-08): starting with fairyfly needs no extra switches. New defaults:
