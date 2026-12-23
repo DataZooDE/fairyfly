@@ -310,10 +310,13 @@ bool is_export_entry(const std::string& label, GuardLanguage language) {
     return false;
 }
 
-// The popups of that export, by their exact title: the format choice and SAP GUI's own file dialog.
-bool is_export_popup(const GuardContext& context) {
-    if (context.popup_title.empty()) return false;
-    const auto words = content_tokens(context.popup_title);
+// The popups of that export. A title is typed by whoever builds the popup, so it only says which dialog to look
+// for; the dialog's own controls prove it (decision 2026-12-17, ids read on A4H 2026-12-23).
+enum class ExportPopup { None, Format, FileDialog, ListSave, ExportAs };
+
+ExportPopup export_popup_by_title(const std::string& title, GuardLanguage language) {
+    if (title.empty()) return ExportPopup::None;
+    const auto words = content_tokens(title);
     auto is = [&](std::initializer_list<const char*> phrase) {
         if (words.size() != phrase.size()) return false;
         size_t i = 0;
@@ -321,27 +324,94 @@ bool is_export_popup(const GuardContext& context) {
             if (words[i++] != w) return false;
         return true;
     };
-    switch (context.language) {
+    switch (language) {
     case GuardLanguage::English:
-        return is({"select", "spreadsheet"}) || is({"save", "as"}) || is({"save", "list", "in", "file"}) ||
-               is({"export", "list", "object", "to", "xxl"});
+        if (is({"select", "spreadsheet"})) return ExportPopup::Format;
+        if (is({"save", "as"})) return ExportPopup::FileDialog;
+        if (is({"save", "list", "in", "file"})) return ExportPopup::ListSave;
+        if (is({"export", "as"})) return ExportPopup::ExportAs;
+        return ExportPopup::None;
     case GuardLanguage::German:
-        return is({"tabellenkalkulation", "auswaehlen"}) || is({"speichern", "unter"}) ||
-               is({"liste", "in", "datei", "sichern"});
+        if (is({"tabellenkalkulation", "auswaehlen"})) return ExportPopup::Format;
+        if (is({"speichern", "unter"})) return ExportPopup::FileDialog;
+        if (is({"liste", "in", "datei", "sichern"})) return ExportPopup::ListSave;
+        if (is({"exportieren", "als"})) return ExportPopup::ExportAs;
+        return ExportPopup::None;
     case GuardLanguage::Unknown:
-        return false;
+        return ExportPopup::None;
     }
-    return false;
+    return ExportPopup::None;
 }
 
-// The answers of those popups: every word one of them ("Continue (Enter)", "Generieren").
-bool is_export_popup_answer(const std::string& label) {
+// The controls of each dialog, relative to the popup.
+const char* const kFormatIds[] = {"usr/radRB_OTHERS", "usr/radRB_1", "usr/cmbG_LISTBOX"};   // any one of them
+const char* const kFilePathId = "usr/ctxtDY_PATH";
+const char* const kFileNameId = "usr/ctxtDY_FILENAME";
+const char* const kListSaveId = "usr/subSUBSCREEN_STEPLOOP:SAPLSPO5:0150/sub:SAPLSPO5:0150/radSPOPLI-SELFLAG[0,0]";
+const char* const kExportAsFileId =
+    "usr/ssubSUB_CONFIGURATION:SAPLSALV_GUI_CUL_EXPORT_AS:0512/txtGS_EXPORT-FILE_NAME";
+const char* const kExportAsDestinationId =
+    "usr/ssubSUB_CONFIGURATION:SAPLSALV_GUI_CUL_EXPORT_AS:0512/cmbGS_EXPORT-DESTINATION";
+
+std::vector<std::string> probe_ids(ExportPopup popup) {
+    switch (popup) {
+    case ExportPopup::Format: return {std::begin(kFormatIds), std::end(kFormatIds)};
+    case ExportPopup::FileDialog: return {kFilePathId, kFileNameId};
+    case ExportPopup::ListSave: return {kListSaveId};
+    case ExportPopup::ExportAs: return {kExportAsFileId, kExportAsDestinationId};
+    case ExportPopup::None: return {};
+    }
+    return {};
+}
+
+const std::string* popup_control(const GuardContext& context, const char* id) {
+    const std::string wanted = utils::lower_ascii(id);
+    for (const auto& [control, text] : context.popup_controls)
+        if (utils::lower_ascii(control) == wanted) return &text;
+    return nullptr;
+}
+
+// The export's own popup, proven by its title and its controls; None for any other popup.
+ExportPopup export_popup(const GuardContext& context) {
+    const auto popup = export_popup_by_title(context.popup_title, context.language);
+    switch (popup) {
+    case ExportPopup::Format:
+        for (const char* id : kFormatIds)
+            if (popup_control(context, id)) return popup;
+        return ExportPopup::None;
+    case ExportPopup::FileDialog:
+        return popup_control(context, kFilePathId) && popup_control(context, kFileNameId) ? popup : ExportPopup::None;
+    case ExportPopup::ListSave:
+        return popup_control(context, kListSaveId) ? popup : ExportPopup::None;
+    case ExportPopup::ExportAs: {
+        if (!popup_control(context, kExportAsFileId)) return ExportPopup::None;
+        // only to a local file: another destination (a mail, the application server) is not this PC
+        if (const auto* destination = popup_control(context, kExportAsDestinationId)) {
+            const auto words = content_tokens(*destination);
+            if (words.size() != 1 || (words[0] != "local" && words[0] != "lokal")) return ExportPopup::None;
+        }
+        return popup;
+    }
+    case ExportPopup::None:
+        return ExportPopup::None;
+    }
+    return ExportPopup::None;
+}
+
+bool is_export_popup(const GuardContext& context) { return export_popup(context) != ExportPopup::None; }
+
+// The answers of those popups: every word one of them ("Continue (Enter)", "Generieren", "Export to...").
+bool is_export_popup_answer(const std::string& label, ExportPopup popup) {
     static const char* kAnswers[] = {"continue", "generate", "replace", "extend", "ok",
                                      "weiter", "generieren", "ersetzen", "erweitern"};
+    static const char* kExportAsAnswers[] = {"export", "to", "data", "exportieren", "nach", "daten"};
     const auto words = content_tokens(label);
     if (words.empty()) return false;
+    auto in = [](const auto& list, const std::string& w) {
+        return std::any_of(std::begin(list), std::end(list), [&](const char* a) { return w == a; });
+    };
     for (const auto& w : words)
-        if (std::none_of(std::begin(kAnswers), std::end(kAnswers), [&](const char* a) { return w == a; })) return false;
+        if (!in(kAnswers, w) && !(popup == ExportPopup::ExportAs && in(kExportAsAnswers, w))) return false;
     return true;
 }
 
@@ -459,6 +529,8 @@ bool vkey_safe_strict(int vkey, int window_index, const GuardContext& context) {
         return true;
     case 0:   // Enter on a popup confirms it, except the list export's own popups
         return window_index <= 0 || is_export_popup(context);
+    case 20:  // Shift+F8: "Export to..." of the "Export as" dialog, nothing else
+        return window_index > 0 && export_popup(context) == ExportPopup::ExportAs;
     case 8:   // only runs the report; a title that names a commit ("Belege buchen") runs that commit
         return runs_report_only(context) && window_index <= 0;
     default:
@@ -481,9 +553,11 @@ std::string strict_rule(const std::string& element_type, const std::string& text
     const int window = window_index_of(id);
     // The list export's popups: their own answers write the local file. First, because "Generate" is a commit word
     // elsewhere and Replace sits on tbar[0]/btn[11], the Save position of a main window.
-    if (window > 0 && element_type == "GuiButton" && is_export_popup(context) &&
-        is_export_popup_answer(!text.empty() ? text : tooltip))
-        return {};
+    if (window > 0 && element_type == "GuiButton") {
+        if (const auto popup = export_popup(context);
+            popup != ExportPopup::None && is_export_popup_answer(!text.empty() ? text : tooltip, popup))
+            return {};
+    }
     if (auto r = id_rule(id); !r.empty()) return r;
     if (is_data_type(element_type)) return {};
     if (auto r = commit_or_shortcut(text, tooltip); !r.empty()) return r;
@@ -542,7 +616,9 @@ GuardContext default_context() {
 
 } // namespace
 
-std::vector<std::string> export_popup_probe_ids(const std::string&, GuardLanguage) { return {}; }
+std::vector<std::string> export_popup_probe_ids(const std::string& popup_title, GuardLanguage language) {
+    return probe_ids(export_popup_by_title(popup_title, language));
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Public API

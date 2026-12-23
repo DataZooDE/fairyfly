@@ -10,8 +10,10 @@
 ### The read-only guard fails closed
 
 - Exporting a list or grid to a local file still runs under `--read-only`: the ALV Export menu with Spreadsheet,
-  Local File or Download, the classic list's "Save > Local File", and the answers of the export's own popups (named by
-  their exact title). See docs/CLI.md.
+  Local File or Download, the classic list's "Save > Local File", and the answers of the export's own popups, including
+  the "Export as" dialog of current SAP GUI. A popup counts as the export's own only by its exact title and its own
+  controls (the file dialog's path and file name, for example), and "Export as" only with the destination Local.
+  See docs/CLI.md.
 - With `--read-only` and in the MCP server's read-only mode, a button, menu entry, toolbar button or key now runs
   only when something proves it safe: a standard key or toolbar position, a safe ALV function code, a safe word in
   the session's logon language (English or German), or a screen whose title says it only displays. Before, the guard

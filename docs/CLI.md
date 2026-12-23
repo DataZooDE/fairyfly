@@ -218,10 +218,20 @@ tree nodes stay allowed: they change the selection, not SAP data.
 
 Exporting a list or grid to a file on this PC runs: the ALV Export menu (`&MB_EXPORT`) with Spreadsheet (`&XXL`),
 Local File (`%PC`) or Download, the classic list's "List > Export > Spreadsheet" and "System > List > Save > Local
-File" (and the German Tabellenkalkulation, Lokale Datei, "Sichern > Lokale Datei"), and the answers of their popups
-when the popup's title is exactly one of Select Spreadsheet, Save As, Save list in file, Export list object to XXL
-(Tabellenkalkulation auswählen, Speichern unter, Liste in Datei sichern): Continue/Weiter, Generate/Generieren,
-Replace/Ersetzen, Extend/Erweitern, OK and Enter. Send, Office and Business Workplace stay refused.
+File" (and the German Tabellenkalkulation, Lokale Datei, "Sichern > Lokale Datei"), and the answers of their popups.
+A popup counts as the export's own only when its title is exactly one of them and it holds that dialog's own controls,
+because any application can title a popup "Save As":
+
+| Popup (EN / DE title) | Its controls |
+|---|---|
+| Select Spreadsheet / Tabellenkalkulation auswählen | `usr/radRB_OTHERS`, `usr/radRB_1` or `usr/cmbG_LISTBOX` |
+| Save As / Speichern unter | `usr/ctxtDY_PATH` and `usr/ctxtDY_FILENAME` |
+| Save list in file / Liste in Datei sichern | the format choice `…SAPLSPO5:0150/radSPOPLI-SELFLAG[0,0]` |
+| Export as / Exportieren als | the file name `…SAPLSALV_GUI_CUL_EXPORT_AS:0512/txtGS_EXPORT-FILE_NAME`, and the destination, when shown, Local / Lokal |
+
+Their answers run: Continue/Weiter, Generate/Generieren, Replace/Ersetzen, Extend/Erweitern, OK and Enter, and on
+"Export as" also Export to… / Exportieren nach… (Shift+F8). Send, Office and Business Workplace stay refused, and so does
+the old "Export list object to XXL" popup.
 
 A refusal for something nothing proves safe has the rule `unclassified:<label>`. `--guard legacy` (or
 `FAIRYFLY_GUARD=legacy`) restores the deny list in use before 2026-12-17 (English words only, everything else allowed)

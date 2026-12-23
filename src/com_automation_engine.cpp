@@ -2050,12 +2050,22 @@ GuardContext ComAutomationEngine::read_guard_context() const
     }
     context.display_screen = is_display_title(title, context.language);
     context.title = title;
-    try {   // a popup on top: its title names the list export's own dialogs
+    try {   // a popup on top: its title names which export dialog to look for, its own controls prove it
         if (const auto active = current_session_->get_active_window()) {
-            if (WindowId(active->get_id()).get_index() > 0) context.popup_title = active->get_title();
+            const std::string popup_id = active->get_id();
+            if (WindowId(popup_id).get_index() > 0) {
+                context.popup_title = active->get_title();
+                // only the few ids that title asks for (none for other popups): one FindById each
+                for (const auto& relative : export_popup_probe_ids(context.popup_title, context.language)) {
+                    try {
+                        if (const auto control = current_session_->find_element_by_id(popup_id + "/" + relative))
+                            context.popup_controls.emplace_back(relative, control->get_text());
+                    } catch (const std::exception&) {}   // not on this popup
+                }
+            }
         }
     } catch (const std::exception& e) {
-        spdlog::debug("read_guard_context|popup title unreadable|error={}", e.what());
+        spdlog::debug("read_guard_context|popup unreadable|error={}", e.what());
     }
     spdlog::debug("read_guard_context|language={}|selection={}|display={}|title={}",
                   static_cast<int>(context.language), context.selection_screen, context.display_screen, title);
