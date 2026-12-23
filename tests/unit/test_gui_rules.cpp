@@ -236,6 +236,14 @@ TEST_CASE("the main screen under a popup", "[gui_rules][main_screen]") {
 // ---------------------------------------------------------------------------------------------------------------
 // Rendering (needs the markdown formatter)
 // ---------------------------------------------------------------------------------------------------------------
+// Crew review 2026-12-23 (F1, F2): an unreadable active window made "" and "@active" targets skip the popup check.
+TEST_CASE("popup check: an active window that cannot be read is unknown for every target", "[gui_rules][popup]") {
+    CHECK(popup_state_unknown_reason(std::nullopt).has_value());   // SAP GUI reported none
+    CHECK(popup_state_unknown_reason(-1).has_value());             // its id could not be read
+    CHECK_FALSE(popup_state_unknown_reason(0).has_value());
+    CHECK_FALSE(popup_state_unknown_reason(2).has_value());
+}
+
 #include "include/formatters/screen_markdown_formatter.h"
 
 TEST_CASE("markdown names the screen under a popup and the buttons behind More", "[gui_rules][markdown]") {

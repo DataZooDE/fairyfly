@@ -144,6 +144,8 @@ std::optional<std::string> popup_block_reason(int active_index, const std::strin
            std::to_string(target_index) + "]: SAP would ignore an action on the window below it";
 }
 
+std::optional<std::string> popup_state_unknown_reason(std::optional<int>) { return std::nullopt; }
+
 // ---------------------------------------------------------------------------------------------------------------
 // Hidden toolbar buttons
 // ---------------------------------------------------------------------------------------------------------------

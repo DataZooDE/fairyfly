@@ -66,6 +66,10 @@ int target_window_index(const std::string& element_or_window);
 /// An action addressed to a window BELOW an open modal popup: SAP accepts it and silently does nothing. Returns
 /// the reason when the action must be refused, nullopt when it may run. An unknown active type counts as modal.
 std::optional<std::string> popup_block_reason(int active_index, const std::string& active_type, int target_index);
+/// Why the popup check cannot tell where an action lands: SAP GUI reported no active window (`active_index`
+/// nullopt) or one whose id names no window (index < 0: get_id() answers "" when the read fails). It applies to
+/// every target, "" and "@active" included: the guard would not know which window it judges. nullopt when known.
+std::optional<std::string> popup_state_unknown_reason(std::optional<int> active_index);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Toolbar buttons hidden behind "More"
