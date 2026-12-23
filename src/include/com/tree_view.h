@@ -1,6 +1,7 @@
 #pragma once
 // The tree methods of a GuiTree or a tree shell, as a view over its ComGuiElement (the element stays the owner).
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -47,12 +48,26 @@ public:
     /// Open a tree node's context menu and select an item by its visible text.
     void select_node_context_item(const std::string& node_key, const std::string& item_text);
 
+    /// GetParent: the parent node's key, "" for a top node or when it cannot be read.
+    std::string get_parent(const std::string& node_key) const;
+    /// GetSubNodesCol: the keys of a node's children that are loaded (a lazy folder loads them on ExpandNode).
+    std::vector<std::string> get_sub_node_keys(const std::string& node_key) const;
+    /// IsFolderExpanded; nullopt when it cannot be read (not a folder, or the method is missing).
+    std::optional<bool> is_folder_expanded(const std::string& node_key) const;
+    /// GetItemType of a column item (kTreeItemLink = 5 is a link); -1 when unknown.
+    int get_item_type(const std::string& node_key, const std::string& item_name) const;
+    /// DoubleClickItem / ClickLink on a column item. Throw ComException on failure.
+    void double_click_item(const std::string& node_key, const std::string& item_name);
+    void click_link(const std::string& node_key, const std::string& item_name);
+
     /// The node's item text in each column, in order; a failed read is "" (get_item_text). With `skip_hierarchy` a
     /// column without a name or the hierarchy column ("HierarchyHeader", the node text itself) is "" and not asked.
     std::vector<std::string> item_texts(const std::string& key, const std::vector<std::string>& columns,
                                         bool skip_hierarchy) const;
 
 private:
+    /// Calls `method` with `args` and returns its answer (VT_EMPTY when the method is missing or the call fails).
+    _variant_t answer_of(const wchar_t* method, std::initializer_list<_variant_t> args) const;
     std::string string_by_key(const wchar_t* method, const std::string& key, const char* operation) const;
 
     ComGuiElement& element_;

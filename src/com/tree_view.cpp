@@ -274,5 +274,63 @@ void ComGuiTree::select_node_context_item(const std::string& node_key,
          "Tree context-menu action failed");
 }
 
+_variant_t ComGuiTree::answer_of(const wchar_t* method, std::initializer_list<_variant_t> args) const {
+    _variant_t answer;
+    if (!dispatch_) return answer;
+    DISPID dispid;
+    if (FAILED(get_dispid_via_typeinfo(dispatch_, method, &dispid))) return answer;
+    if (FAILED(invoke(dispatch_, dispid, DISPATCH_METHOD, args, &answer))) answer.Clear();
+    return answer;
+}
+
+std::string ComGuiTree::get_parent(const std::string& node_key) const {
+    return string_by_key(L"GetParent", node_key, "get_parent");
+}
+
+std::vector<std::string> ComGuiTree::get_sub_node_keys(const std::string& node_key) const {
+    std::vector<std::string> keys;
+    try {
+        for (const auto& item : collection_method_items(dispatch_, L"GetSubNodesCol", {bstr_arg(node_key)}, 5000)) {
+            if (item.vt == VT_BSTR) {
+                std::string key = safe_bstr_to_string(item, "get_sub_node_keys item");
+                if (!key.empty()) keys.push_back(std::move(key));
+            }
+        }
+    } catch (const std::exception& e) {
+        spdlog::debug("get_sub_node_keys|key={}|error={}", node_key, e.what());
+    }
+    return keys;
+}
+
+std::optional<bool> ComGuiTree::is_folder_expanded(const std::string& node_key) const {
+    try {
+        const _variant_t answer = answer_of(L"IsFolderExpanded", {bstr_arg(node_key)});
+        if (answer.vt == VT_BOOL) return answer.boolVal != VARIANT_FALSE;
+    } catch (const std::exception& e) {
+        spdlog::debug("is_folder_expanded|key={}|error={}", node_key, e.what());
+    }
+    return std::nullopt;
+}
+
+int ComGuiTree::get_item_type(const std::string& node_key, const std::string& item_name) const {
+    try {
+        const _variant_t answer = answer_of(L"GetItemType", {bstr_arg(node_key), bstr_arg(item_name)});
+        if (answer.vt == VT_I4) return answer.lVal;
+        if (answer.vt == VT_I2) return answer.iVal;
+    } catch (const std::exception& e) {
+        spdlog::debug("get_item_type|key={}|item={}|error={}", node_key, item_name, e.what());
+    }
+    return -1;
+}
+
+void ComGuiTree::double_click_item(const std::string& node_key, const std::string& item_name) {
+    element_.call(L"DoubleClickItem", {bstr_arg(node_key), bstr_arg(item_name)}, "DoubleClickItem not available",
+                  "DoubleClickItem failed");
+}
+
+void ComGuiTree::click_link(const std::string& node_key, const std::string& item_name) {
+    element_.call(L"ClickLink", {bstr_arg(node_key), bstr_arg(item_name)}, "ClickLink not available", "ClickLink failed");
+}
+
 } // namespace sap
 } // namespace fairyfly

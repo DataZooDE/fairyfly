@@ -254,7 +254,7 @@ TEST_CASE("command handler: a transaction is started on the resolved session", "
 TEST_CASE("command handler: keys under --read-only: an allowlist, judged before SAP is asked", "[handler][readonly]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     rig.handler->set_read_only(true);
     // F11 saves: refused without touching SAP
@@ -272,7 +272,7 @@ TEST_CASE("command handler: keys under --read-only: an allowlist, judged before 
 TEST_CASE("command handler: a page key SAP rejects in a grid is explained, not a raw COM error", "[handler]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     scripting.next = Result::fail("COM_ERROR", "0x80020009");
     rig.engine->scripting_fake = &scripting;
     const Result r = rig.handler->handle_send_key("pagedown", "", 0);
@@ -283,7 +283,7 @@ TEST_CASE("command handler: a page key SAP rejects in a grid is explained, not a
 TEST_CASE("command handler: popup close under --read-only refuses Enter (it would confirm), allows F12", "[handler][readonly]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     rig.handler->set_read_only(true);
     CHECK(code_of(rig.handler->handle_close(0, 0)) == "READ_ONLY_REFUSED");
@@ -301,7 +301,7 @@ TEST_CASE("command handler: a session replaced at the same path before the actio
     Rig rig(true, "SID-OLD:1");
     rig.engine->live_sessions[kSession] = true;
     rig.engine->session_keys[kSession] = "SID-NEW:1";   // SAP logged on again: same path, another server session
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     CHECK(code_of(rig.handler->handle_send_key("enter", "", 0)) == "INVALID_CONNECTION");
     CHECK(scripting.calls.empty());
@@ -311,7 +311,7 @@ TEST_CASE("command handler: a session replaced while the action ran is SESSION_C
     Rig rig(true, "SID-OLD:1");
     rig.engine->live_sessions[kSession] = true;
     rig.engine->session_keys[kSession] = "SID-OLD:1";
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     const auto replace = [&](const std::string&) { rig.engine->session_keys[kSession] = "SID-NEW:1"; };
     rig.engine->on_call = replace;
@@ -354,7 +354,7 @@ TEST_CASE("command handler: an unchanged session keeps the action's success", "[
     Rig rig(true, "SID-OLD:1");
     rig.engine->live_sessions[kSession] = true;
     rig.engine->session_keys[kSession] = "SID-OLD:1";
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     const Result r = rig.handler->handle_send_key("enter", "", 0);
     CHECK(r.status == Result::Status::Success);
@@ -388,7 +388,7 @@ TEST_CASE("command handler: fill with fields checks the session once per call", 
     Rig rig(true, "SID-OLD:1");
     rig.engine->live_sessions[kSession] = true;
     rig.engine->session_keys[kSession] = "SID-OLD:1";
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     std::vector<sap::FillField> fields(3);
     fields[0].element = "wnd[0]/usr/txtA"; fields[0].value = "1";
@@ -439,7 +439,7 @@ TEST_CASE("Native startup adoption rejects a different attached session before w
 TEST_CASE("command handler: F8 under --read-only runs only on a selection screen", "[handler][readonly]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     rig.handler->set_read_only(true);
     scripting.guard.selection_screen = false;   // a list: F8 there may run anything
@@ -453,7 +453,7 @@ TEST_CASE("command handler: F8 under --read-only runs only on a selection screen
 TEST_CASE("command handler: strict guard refuses F7, legacy mode still allows it", "[handler][readonly]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     rig.handler->set_read_only(true);
     CHECK(code_of(rig.handler->handle_send_key("f7", "", 0)) == "READ_ONLY_REFUSED");
@@ -470,7 +470,7 @@ TEST_CASE("command handler: strict guard refuses F7, legacy mode still allows it
 TEST_CASE("command handler: menu select under --read-only judges the path in the logon language", "[handler][readonly]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     rig.handler->set_read_only(true);
     scripting.guard.language = sap::GuardLanguage::German;
@@ -492,7 +492,7 @@ TEST_CASE("command handler: menu select under --read-only judges the path in the
 TEST_CASE("command handler: an unknown logon language proves no menu word safe", "[handler][readonly]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     rig.handler->set_read_only(true);
     scripting.guard.language = sap::GuardLanguage::Unknown;
@@ -506,7 +506,7 @@ TEST_CASE("command handler: an unknown logon language proves no menu word safe",
 TEST_CASE("command handler: an action below an open popup is refused before anything reaches SAP", "[handler][popup]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     scripting.preconditions = Result::fail("POPUP_OPEN", "a modal popup (wnd[1]) is open over wnd[0]");
 
@@ -612,7 +612,7 @@ TEST_CASE("command handler: Shift+F8 under read-only runs only on the export's E
 TEST_CASE("command handler: transaction start and popup close check only for blocking dialogs", "[handler][popup]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
 
     CHECK(rig.handler->handle_transaction("SU01", 0).status == Result::Status::Success);
@@ -627,9 +627,56 @@ TEST_CASE("command handler: transaction start and popup close check only for blo
 TEST_CASE("command handler: listing a menu never asks for the action checks", "[handler][popup]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;
-    test::FakeScripting scripting;
+    fairyfly::test::FakeScripting scripting;
     rig.engine->scripting_fake = &scripting;
     scripting.preconditions = Result::fail("POPUP_OPEN", "popup");
     CHECK(rig.handler->handle_screen_menu("", "wnd[0]", 0).status == Result::Status::Success);
     CHECK(scripting.precondition_checks.empty());
+}
+
+// ---- trees by path, grid toolbar menus (2026-12-17) ------------------------------------------------------------------
+
+TEST_CASE("command handler: a tree path names the node itself", "[handler][tree]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    fairyfly::test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    CHECK(code_of(rig.handler->handle_click("wnd[0]/usr/tree", 0, false, 5000, "K", "doubleclick", "", std::nullopt,
+                                            "", false, "A > B")) == "INVALID_ARGUMENT");
+    CHECK(code_of(rig.handler->handle_click("wnd[0]/usr/tree", 0, false, 5000, "", "doubleclick", "", 3, "", false,
+                                            "A > B")) == "INVALID_ARGUMENT");
+    // no COM session behind the fake: the path cannot be walked, nothing is clicked
+    CHECK(code_of(rig.handler->handle_click("wnd[0]/usr/tree", 0, false, 5000, "", "doubleclick", "", std::nullopt,
+                                            "", false, "A > B")) == "NO_SESSION");
+    CHECK(rig.engine->count("click_element") == 0);
+}
+
+TEST_CASE("command handler: under --read-only a toolbar menu button is judged by its entry", "[handler][readonly]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    fairyfly::test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    rig.handler->set_read_only(true);
+    scripting.guard.language = sap::GuardLanguage::German;
+    const Result r = rig.handler->handle_click("wnd[0]/usr/cntlGRID/shellcont/shell/btn_&MB_EXPORT", 0, false, 5000, "",
+                                               "doubleclick", "Alle l\xC3\xB6schen");
+    CHECK(code_of(r) == "READ_ONLY_REFUSED");
+    CHECK(r.error.value("rule", std::string()).rfind("word:", 0) == 0);
+    CHECK(rig.engine->count("press_toolbar_button") == 0);
+}
+
+TEST_CASE("command handler: a toolbar menu entry is judged on its own text, not the button's function code",
+          "[handler][readonly]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    fairyfly::test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    rig.handler->set_read_only(true);
+    scripting.guard.language = sap::GuardLanguage::English;
+    // &MB_VARIANT is a safe function code; "Manage layouts" is not proven safe by anything
+    const Result r = rig.handler->handle_click("wnd[0]/usr/cntlGRID/shellcont/shell/btn_&MB_VARIANT", 0, false, 5000, "",
+                                               "doubleclick", "Manage layouts");
+    CHECK(code_of(r) == "READ_ONLY_REFUSED");
+    CHECK(r.error.value("rule", std::string()).rfind("unclassified:", 0) == 0);
+    CHECK(rig.engine->count("press_toolbar_button") == 0);
 }

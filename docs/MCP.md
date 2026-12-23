@@ -158,7 +158,7 @@ Annotations are hints for MCP clients (Gemini Enterprise asks the user before ev
 | `gui_menu_list` | List the menu bar tree | `window` | allowed | RO |
 | `gui_screen_capture` | PNG screenshot as an image block; the crop (`x`, `y`, `width`, `height`) is always in native window pixels and applied before `scale`; the caption names the native size and the crop, a crop completely outside the window is INVALID_ARGUMENT with the native size | `scale` (number), `x`, `y`, `width`, `height` | allowed | RO |
 | `gui_credentials_list` | Names of stored credentials, never passwords | none | allowed | RO |
-| `gui_element_click` | Click a button, tab, checkbox, grid cell, tree node | `element`, `wait_for_window`, `row`, `column`, `doubleclick`, `node_key`, `tree_action` | state-changing controls refused (READ_ONLY_REFUSED) | D |
+| `gui_element_click` | Click a button, tab, checkbox, grid cell, tree node, table control row, grid toolbar menu entry | `element`, `wait_for_window`, `row`, `column`, `doubleclick`, `node_key`, `tree_path`, `tree_action`, `menu_item` | state-changing controls refused (READ_ONLY_REFUSED); a toolbar menu is judged by its entry | D |
 | `gui_key_send` | Send Enter, F-keys, page keys or a raw VKey (11 = Ctrl+S) | `key`, `window` | only allowlisted keys | D |
 | `gui_popup_close` | Close the active popup (F12; vkey 0 confirms it, and over the cloud link that asks for approval) | `vkey` | allowed | not RO |
 | `gui_element_f4` | Open value help of a field | `element` | allowed | RO (opens the F4 popup) |

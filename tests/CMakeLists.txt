@@ -51,6 +51,7 @@ add_executable(unit_tests
     unit/test_sensitive_data.cpp
     unit/test_read_only_guard.cpp
     unit/test_gui_rules.cpp
+    unit/test_tree_navigation.cpp
     unit/test_sap_identity.cpp
     unit/test_command_handler.cpp
     unit/test_doctor_checks.cpp

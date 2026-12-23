@@ -1,5 +1,9 @@
 #include "include/com/control_views.h"
 #include "include/com/tree_view.h"
+#include "include/tree_navigation.h"
+#include "include/com/invoke.h"
+#include "include/com/utf8.h"
+#include "include/com/wrapper_helpers.h"
 #include "include/cli_handler.h"
 #include "include/sap_identity.h"
 #include "include/string_utils.h"
@@ -66,6 +70,20 @@ std::string CommandHandler::concrete_window(const std::string& id) const {
 std::string CommandHandler::expand_active(const std::string& path) const {
     if (path.rfind("@active", 0) != 0) return path;  // asks SAP for the active window only when needed
     return sap::expand_active_window_prefix(path, engine_->get_active_window_id().id);
+}
+
+std::string CommandHandler::element_type_of(const std::string& element_id)
+{
+    auto* com_engine = engine_->scripting();
+    if (!com_engine) return {};
+    try {
+        auto session = com_engine->unchecked_session();
+        if (!session) return {};
+        if (auto element = session->find_element_by_id(expand_active(element_id))) return element->get_type();
+    } catch (const std::exception& e) {
+        spdlog::debug("element_type_of|{}|error={}", element_id, e.what());
+    }
+    return {};
 }
 
 void CommandHandler::describe_element(const std::string& element_id, std::string& type,
@@ -139,8 +157,9 @@ std::optional<Result> CommandHandler::guard_element(const std::string& element_i
                 const std::string toolbar_path = expand_active(element_id.substr(0, btn_pos));
                 auto shell = session->find_element_by_id(toolbar_path);
                 if (shell) {
+                    // judged with the expanded id: @active/... on a popup is a popup's button
                     rule = sap::read_only_toolbar_button_rule(*shell, element_id.substr(btn_pos + 5),
-                                                              element_id, text, tooltip, context);
+                                                              expand_active(element_id), text, tooltip, context);
                     if (rule.empty()) return std::nullopt;
                     return sap::make_read_only_refusal(element_id, type, text, tooltip, rule);
                 }
@@ -1286,6 +1305,211 @@ Result CommandHandler::handle_transaction(const std::string& tcode, std::optiona
 }
 
 /// element click --node-key: select, expand, collapse, double-click or a context-menu item of a tree node.
+namespace {
+/// What a person would notice after an action on a tree node (tree_navigation.h nothing_changed).
+sap::ActionFingerprint action_fingerprint(const std::shared_ptr<sap::ComGuiSession>& session_ptr,
+                                          sap::ComGuiElement& tree, const std::string& node_key) {
+    const sap::ComGuiSession& session = *session_ptr;
+    sap::ActionFingerprint print;
+    try {
+        if (IDispatchPtr info = session.get_dispatch_property(L"Info")) {
+            sap::SapGuiObject facts(info);
+            try { print.round_trips = facts.get_int_property(L"RoundTrips"); } catch (...) {}
+            try { print.flushes = facts.get_int_property(L"Flushes"); } catch (...) {}
+        }
+    } catch (...) {}
+    try { print.program = session.get_program(); } catch (...) {}
+    try { print.screen_number = session.get_screen_number(); } catch (...) {}
+    try { if (auto window = session.get_active_window()) print.title = window->get_title(); } catch (...) {}
+    try { print.status_text = sap::read_action_status(session_ptr).text; } catch (...) {}
+    print.expanded = as_tree(tree).is_folder_expanded(node_key);
+    return print;
+}
+
+/// A tree of the session for resolve_tree_path: found again for every step, because ExpandNode makes a round trip
+/// after which the old control object may be stale.
+class SessionTreeSource : public sap::TreeSource {
+public:
+    SessionTreeSource(std::shared_ptr<sap::ComGuiSession> session, std::string path)
+        : session_(std::move(session)), path_(std::move(path)) {}
+
+    std::vector<sap::TreeChild> children(const std::string& parent) override {
+        std::vector<sap::TreeChild> out;
+        auto tree = session_->find_element_by_id(path_);
+        if (!tree) throw sap::ComException("Element not found: " + path_);
+        std::vector<std::string> keys;
+        if (parent.empty()) {
+            const auto all = as_tree(*tree).get_all_node_keys();
+            for (size_t i = 0; i < all.size() && i < kMaxTopScan; ++i)
+                if (as_tree(*tree).get_parent(all[i]).empty()) keys.push_back(all[i]);
+        } else {
+            keys = as_tree(*tree).get_sub_node_keys(parent);
+        }
+        sap::TreeNodeTexts texts(*tree);
+        for (const auto& key : keys) {
+            std::string text;
+            try { text = texts.text(key); } catch (const std::exception&) {}
+            out.push_back({key, text});
+        }
+        return out;
+    }
+
+    void expand(const std::string& key) override {
+        auto tree = session_->find_element_by_id(path_);
+        if (!tree) throw sap::ComException("Element not found: " + path_);
+        const auto open = as_tree(*tree).is_folder_expanded(key);
+        if (open && *open) return;   // already open: no round trip
+        try {
+            as_tree(*tree).expand_node(key);
+        } catch (const std::exception& e) {
+            spdlog::debug("tree path: expand {} failed (a leaf?): {}", key, e.what());
+            return;
+        }
+        session_->wait_for_completion(500);
+    }
+
+private:
+    static constexpr size_t kMaxTopScan = 5000;
+    std::shared_ptr<sap::ComGuiSession> session_;
+    std::string path_;
+};
+} // namespace
+
+Result CommandHandler::resolve_tree_path_key(const std::string& element_id, const std::string& tree_path)
+{
+    auto* com_engine = engine_->scripting();
+    if (!com_engine) return Result::fail("ENGINE_TYPE_MISMATCH", "Tree paths require the COM automation engine");
+    auto session = com_engine->unchecked_session();
+    if (!session) return Result::fail("NO_SESSION", "No active session");
+    const std::string full_path = expand_active(ElementId(element_id).path);
+    try {
+        SessionTreeSource source(session, full_path);
+        const auto walked = sap::resolve_tree_path(source, sap::split_tree_path(tree_path));
+        if (!walked.error_code.empty()) {
+            Result result = Result::fail(walked.error_code, walked.message);
+            result.error["tree_path"] = tree_path;
+            result.error["segment"] = walked.failed_segment;
+            result.error["candidates"] = walked.candidates;
+            result.error["walked_keys"] = walked.walked;
+            result.error["suggestions"] = json::array(
+                {"Use one of the candidates' texts for that segment",
+                 fmt::format("List the nodes: fairyfly element get {} --list-nodes", element_id)});
+            return result;
+        }
+        return Result::ok({{"node_key", walked.key}, {"tree_path", tree_path}, {"walked_keys", walked.walked}});
+    } catch (const std::exception& e) {
+        return Result::fail("TREE_ACTION_FAILED", fmt::format("Tree path '{}' failed: {}", tree_path, e.what()));
+    }
+}
+
+Result CommandHandler::press_toolbar_menu(const std::string& toolbar_path, const std::string& button_id,
+                                          const std::string& wanted)
+{
+    auto* com_engine = engine_->scripting();
+    if (!com_engine) return Result::fail("ENGINE_TYPE_MISMATCH", "Toolbar menus require the COM automation engine");
+    auto session = com_engine->unchecked_session();
+    if (!session) return Result::fail("NO_SESSION", "No active session");
+    const std::string full_path = expand_active(toolbar_path);
+    try {
+        auto shell = session->find_element_by_id(full_path);
+        if (!shell) return Result::fail("ELEMENT_NOT_FOUND", fmt::format("Element not found: {}", full_path));
+        // Only a menu button (ALV Export, Layout, Views) opens a dropdown: GuiGridView answers
+        // GetToolbarButtonType, GuiToolbarControl GetButtonType. A plain button is never pressed from here.
+        std::string button_type;
+        for (const wchar_t* method : {L"GetToolbarButtonType", L"GetButtonType"}) {
+            try {
+                const _variant_t type = shell->invoke_checked("press_toolbar_menu", method, DISPATCH_METHOD,
+                                                              [&] { return sap::bstr_arg(button_id); });
+                if (type.vt == VT_BSTR && type.bstrVal) {
+                    button_type = com::bstr_to_utf8(type.bstrVal);
+                    break;
+                }
+            } catch (const std::exception&) {}
+        }
+        if (!button_type.empty() && !sap::is_menu_button_type(button_type))
+            return Result::fail("TOOLBAR_BUTTON_NOT_MENU",
+                                fmt::format("Toolbar button '{}' is a {}, not a menu: click it without menu_item", button_id,
+                                            button_type));
+        if (button_type.empty() && read_only_)   // fail closed: nothing proves the press only opens a menu
+            return sap::make_read_only_refusal(full_path + "/btn_" + button_id, "GuiButton", "", "",
+                                               "unclassified:button type unknown");
+        shell->call(L"PressToolbarContextButton", {sap::bstr_arg(button_id)}, "PressToolbarContextButton not available",
+                    "PressToolbarContextButton failed");
+        session->wait_for_completion(500);
+        if (auto again = session->find_element_by_id(full_path)) shell = again;
+        std::vector<std::string> labels;
+        if (IDispatchPtr menu = shell->get_dispatch_property(L"CurrentContextMenu")) {
+            for (const auto& item : sap::collection_member_items(menu, L"Children", DISPATCH_PROPERTYGET, 200)) {
+                if (item.vt != VT_DISPATCH || !item.pdispVal) continue;
+                try { labels.push_back(sap::SapGuiObject(IDispatchPtr(item.pdispVal)).get_string_property(L"Text")); }
+                catch (const std::exception&) {}
+            }
+        }
+        if (labels.empty() && read_only_)   // fail closed: the entry that would run cannot be read
+            return sap::make_read_only_refusal(full_path + "/btn_" + button_id, "GuiMenu", wanted, "",
+                                               "unclassified:menu unreadable");
+        std::string chosen = wanted;
+        if (!labels.empty()) {
+            const auto match = sap::match_label(labels, wanted);
+            if (match.kind == sap::LabelMatchKind::None || match.kind == sap::LabelMatchKind::Ambiguous) {
+                Result result = Result::fail(match.kind == sap::LabelMatchKind::None ? "MENU_ITEM_NOT_FOUND" : "MENU_ITEM_AMBIGUOUS",
+                                             fmt::format("The menu of toolbar button '{}' has no single entry '{}'", button_id, wanted));
+                result.error["candidates"] = match.candidates;
+                return result;
+            }
+            chosen = labels[static_cast<size_t>(match.index)];
+        }
+        if (read_only_) {
+            // the entry that really runs is judged, not the text that was asked for
+            // judged on its own text: the button's function code proves nothing about its entries
+            const auto rule = sap::matched_read_only_rule("GuiMenu", chosen, "", "", guard_context());
+            if (!rule.empty()) return sap::make_read_only_refusal(full_path + "/btn_" + button_id, "GuiMenu", chosen, "", rule);
+        }
+        shell->call(L"SelectContextMenuItemByText", {sap::bstr_arg(chosen)}, "SelectContextMenuItemByText not available",
+                    "SelectContextMenuItemByText failed");
+        session->wait_for_completion(500);
+        Result result = Result::ok({{"action", "toolbar_menu"}, {"element", full_path + "/btn_" + button_id},
+                                    {"menu_item", chosen}});
+        return result;
+    } catch (const std::exception& e) {
+        return Result::fail("TOOLBAR_MENU_FAILED", fmt::format("Toolbar menu '{}' of button '{}' failed: {}", wanted, button_id, e.what()));
+    }
+}
+
+Result CommandHandler::select_table_control_row(const std::string& element_id, int row)
+{
+    auto* com_engine = engine_->scripting();
+    if (!com_engine) return Result::fail("ENGINE_TYPE_MISMATCH", "Table rows require the COM automation engine");
+    auto session = com_engine->unchecked_session();
+    if (!session) return Result::fail("NO_SESSION", "No active session");
+    const std::string full_path = expand_active(ElementId(element_id).path);
+    try {
+        auto table = session->find_element_by_id(full_path);
+        if (!table) return Result::fail("ELEMENT_NOT_FOUND", fmt::format("Element not found: {}", full_path));
+        const int row_count = table->get_int_property(L"RowCount");
+        const int visible = table->get_int_property(L"VisibleRowCount");
+        IDispatchPtr scrollbar = table->get_dispatch_property(L"VerticalScrollbar");
+        const int position = scrollbar ? sap::SapGuiObject(scrollbar).get_int_property(L"Position") : 0;
+        const auto plan = sap::table_row_plan(row, position, visible, row_count);
+        if (!plan.valid)
+            return Result::fail("ROW_OUT_OF_RANGE", fmt::format("Row {} is outside the table (0..{})", row, row_count - 1));
+        if (plan.scroll && scrollbar) {
+            sap::SapGuiObject(scrollbar).set_int_property(L"Position", plan.scroll_to);
+            session->wait_for_completion(500);
+            if (auto again = session->find_element_by_id(full_path)) table = again;   // scrolling makes a round trip
+        }
+        const _variant_t absolute = table->invoke_checked("select_table_control_row", L"GetAbsoluteRow", DISPATCH_METHOD,
+                                                           [row] { return _variant_t(static_cast<long>(row)); });
+        if (absolute.vt != VT_DISPATCH || !absolute.pdispVal)
+            return Result::fail("TABLE_ROW_FAILED", fmt::format("GetAbsoluteRow({}) returned no row", row));
+        sap::SapGuiObject(IDispatchPtr(absolute.pdispVal)).set_bool_property(L"Selected", true);
+        return Result::ok({{"action", "select_table_row"}, {"element", full_path}, {"row", row},
+                           {"scrolled_to", plan.scroll ? json(plan.scroll_to) : json(nullptr)}});
+    } catch (const std::exception& e) {
+        return Result::fail("TABLE_ROW_FAILED", fmt::format("Selecting row {} of {} failed: {}", row, full_path, e.what()));
+    }
+}
+
 Result CommandHandler::click_tree_node(const ElementId& elem, const std::string& element_id, const std::string& node_key,
                                        const std::string& tree_action, const std::string& menu_item, int connection_id) {
     Result result;
@@ -1334,7 +1558,39 @@ Result CommandHandler::click_tree_node(const ElementId& elem, const std::string&
         } else if (tree_action == "contextmenu") {
             as_tree(*tree_elem).select_node_context_item(node_key, menu_item);
         } else { // doubleclick (default)
+            const auto before = action_fingerprint(session, *tree_elem, node_key);
             as_tree(*tree_elem).doubleclick_node(node_key);
+            session->wait_for_completion(500);
+            if (auto again = session->find_element_by_id(full_path)) tree_elem = again;
+            if (sap::nothing_changed(before, action_fingerprint(session, *tree_elem, node_key))) {
+                // A column tree may react only to its items (OVA2, SE80 lists): the first column with text, a link by
+                // ClickLink. Under read-only that item's text is judged first (the node text judged above may be empty).
+                const auto columns = as_tree(*tree_elem).get_tree_column_names();
+                const auto texts = as_tree(*tree_elem).item_texts(node_key, columns, false);
+                const auto item = sap::fallback_item_column(columns, texts);
+                std::string refused;
+                if (!item.empty() && read_only_) {
+                    // the item is clicked like a hotspot: its own text has to prove it safe
+                    std::string item_text;
+                    for (size_t i = 0; i < columns.size() && i < texts.size(); ++i)
+                        if (columns[i] == item) item_text = texts[i];
+                    refused = sap::matched_read_only_rule("GuiLabelHotspot", item_text, "", full_path, guard_context());
+                    if (!refused.empty()) {
+                        result.data["fallback_refused"] = refused;   // the double-click ran; its retry does not
+                        result.data["fallback_item"] = item;
+                    }
+                }
+                if (!item.empty() && refused.empty()) {
+                    if (as_tree(*tree_elem).get_item_type(node_key, item) == sap::kTreeItemLink) {
+                        as_tree(*tree_elem).click_link(node_key, item);
+                        result.data["fallback"] = "click_link";
+                    } else {
+                        as_tree(*tree_elem).double_click_item(node_key, item);
+                        result.data["fallback"] = "double_click_item";
+                    }
+                    result.data["fallback_item"] = item;
+                }
+            }
         }
         session->wait_for_completion(500);
         const auto after_status = sap::read_action_status(session);
@@ -1428,12 +1684,14 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
                                      bool wait_for_window, int timeout_ms,
                                      const std::string& node_key_raw, const std::string& tree_action,
                                      const std::string& menu_item_raw, std::optional<int> row,
-                                     const std::string& column, bool doubleclick)
+                                     const std::string& column, bool doubleclick, const std::string& tree_path)
 {
     // Tool-call transports may deliver "PROG&lt;SYST&gt;" for the key "PROG<SYST>".
-    const std::string node_key = utils::unescape_html_entities(node_key_raw);
+    std::string node_key = utils::unescape_html_entities(node_key_raw);
     const std::string menu_item = utils::unescape_html_entities(menu_item_raw);
     if (auto invalid = sap::check_doubleclick_options(doubleclick, row, column)) return *invalid;
+    if (!tree_path.empty() && (!node_key.empty() || row.has_value() || !column.empty() || doubleclick))
+        return Result::fail("INVALID_ARGUMENT", "tree_path names the node itself: give it without node_key, row or column");
     // Resolve and validate connection
     auto conn_result = resolve_and_validate_connection(connection_id);
     if (conn_result.status != ResultT<Connection>::Status::Success) {
@@ -1449,6 +1707,18 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
     }
     if (auto blocked = action_preconditions(element_id)) return *blocked;
 
+    // "A > B > C": open the folders on the way; the node found then goes through everything a node_key does,
+    // the read-only guard included
+    json tree_walk;
+    if (!tree_path.empty()) {
+        const Result resolved = resolve_tree_path_key(element_id, utils::unescape_html_entities(tree_path));
+        if (resolved.status != Result::Status::Success) return resolved;
+        node_key = resolved.data.value("node_key", std::string());
+        if (node_key.empty())
+            return Result::fail("TREE_PATH_NOT_FOUND", fmt::format("Tree path '{}' names no node", tree_path));
+        tree_walk = {{"tree_path", resolved.data["tree_path"]}, {"walked_keys", resolved.data["walked_keys"]}};
+    }
+
     ElementId elem(element_id);
     if (!elem.is_valid()) {
         return Result::fail("INVALID_ELEMENT", fmt::format("Invalid element ID: {}", element_id), json::array({
@@ -1462,7 +1732,13 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
 
     // Read-only guard. Grid row select / double-click and tree select/expand/collapse/doubleclick stay allowed.
     if (read_only_ && !row.has_value() && column.empty()) {
-        if (node_key.empty()) {
+        if (node_key.empty() && is_synthetic_button && !menu_item.empty()) {
+            // A toolbar menu button only opens its dropdown: the entry decides, judged on its own text (no id: the
+            // button's function code proves nothing about its entries), and again once resolved
+            const auto rule = sap::matched_read_only_rule("GuiMenu", menu_item, "", "", guard_context());
+            if (!rule.empty())
+                return sap::make_read_only_refusal(expand_active(element_id), "GuiMenu", menu_item, "", rule);
+        } else if (node_key.empty()) {
             if (auto refusal = guard_element(element_id)) return *refusal;
         } else if (tree_action == "contextmenu") {
             const auto rule = sap::matched_read_only_rule("GuiMenu", menu_item, "", element_id, guard_context());
@@ -1511,6 +1787,13 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
 
     Result result;
 
+    if (row.has_value() && column.empty() && !doubleclick && node_key.empty() && !is_synthetic_button &&
+        element_type_of(element_id) == "GuiTableControl") {
+        result = select_table_control_row(element_id, *row);
+        if (result.status == Result::Status::Success) result.data["connection_id"] = conn_result.value.id;
+        return confirm_session_after_action(conn_result.value, result);
+    }
+
     if (row.has_value() || !column.empty()) {
         if (!row.has_value() || *row < 0 || column.empty() || !node_key.empty() || is_synthetic_button) {
             result.set_error("GRID_ROW_OPTIONS_REQUIRED", "GridView selection requires --row >= 0 and --column on a grid element");
@@ -1531,6 +1814,7 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
     // Check if node_key is provided - if so, this is a tree operation
     if (!node_key.empty()) {
         result = click_tree_node(elem, element_id, node_key, tree_action, menu_item, conn_result.value.id);
+        if (result.status == Result::Status::Success && tree_walk.is_object()) result.data.update(tree_walk);
         return confirm_session_after_action(conn_result.value, result);
     }
 
@@ -1543,8 +1827,9 @@ Result CommandHandler::handle_click(const std::string& element_id, std::optional
 
         spdlog::debug("Detected synthetic button - toolbar: {}, button_id: {}", toolbar_path, button_id);
 
-        // Press button using toolbar's PressButton method
-        result = engine_->press_toolbar_button(ElementId(toolbar_path), button_id);
+        // A menu button with menu_item opens its dropdown and selects the entry; otherwise PressButton
+        result = menu_item.empty() ? engine_->press_toolbar_button(ElementId(toolbar_path), button_id)
+                                   : press_toolbar_menu(toolbar_path, button_id, menu_item);
     } else {
         // Regular click for real COM elements
         result = engine_->click_element(elem);

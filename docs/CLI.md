@@ -169,6 +169,30 @@ buttons report `selected`; buttons, tabs, check boxes and radio buttons report t
 - Status messages: an action that leaves an information, success or warning message succeeds and reports
   `status_message`. Error and abort messages (type E and A) fail with `ACTION_FAILED` or `ACTION_ABORTED`.
 
+### Trees, grid toolbar menus and table controls
+
+- `element click <tree> --tree-path "Sales and Distribution > Sales > Sales Documents"` names a tree node by its
+  texts: each segment matches exact, then by prefix, then by "contains" (case and blanks ignored), and the folders on
+  the way are opened (lazily loaded trees such as SPRO fill on expand). A segment that matches nothing or several
+  nodes returns `TREE_PATH_NOT_FOUND` / `TREE_PATH_AMBIGUOUS` with `error.candidates`; nothing is guessed. The
+  `--tree-action` (default doubleclick) then acts on that node as with `--node-key`.
+- A tree double-click that changes nothing (no round trip, same screen, title, status text and folder state) is
+  repeated on the node's first column item with text (`DoubleClickItem`, or `ClickLink` for a link item); the result
+  says `fallback`. Without SAP's round-trip counters nothing is repeated (the server may have acted). Under
+  `--read-only` the item's own text has to prove it safe; otherwise the result says `fallback_refused`.
+- `screen read` marks tree nodes inside a collapsed folder `hidden: true` (SAP still lists them once loaded); the
+  markdown output leaves them out and counts them.
+- `element click <grid>/shellcont/shell/btn_<ID> --menu-item "Spreadsheet"` opens a grid toolbar menu button
+  (Export, Layout, Views) and selects the entry matching the text (exact, prefix, contains; otherwise
+  `MENU_ITEM_NOT_FOUND` / `MENU_ITEM_AMBIGUOUS` with the candidates). Only a Menu or ButtonAndMenu button opens a
+  dropdown; any other gives `TOOLBAR_BUTTON_NOT_MENU`. Under `--read-only` the entry decides, judged on its own text
+  like a menu item (the button's function code proves nothing about its entries), and an unreadable button type or
+  menu is refused.
+- `element click <table control> --row N` selects the table control's absolute row N (`GetAbsoluteRow`), scrolling
+  it into view first.
+- A grid that does not scroll to the rows a read asks for (another control or a popup holds it) reports
+  `grid_held: true` instead of returning empty rows silently.
+
 ### Blocked sessions and popups
 
 Before an action (`element click|fill|f4`, `key send`, `menu select`, `transaction start`, `popup close`) fairyfly

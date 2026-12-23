@@ -23,14 +23,10 @@ int get_collection_count_checked(IDispatch* collection) {
     return count;
 }
 
-std::vector<_variant_t> collection_member_items(IDispatch* owner, const wchar_t* member, WORD flags, int limit) {
+namespace {
+std::vector<_variant_t> collection_items(const _variant_t& answer, int limit) {
     std::vector<_variant_t> items;
-    if (!owner) return items;
-    DISPID member_id;
-    if (FAILED(get_dispid_via_typeinfo(owner, member, &member_id))) return items;
-    _variant_t answer;
-    if (FAILED(invoke(owner, member_id, flags, {}, &answer)) || answer.vt != VT_DISPATCH || !answer.pdispVal)
-        return items;
+    if (answer.vt != VT_DISPATCH || !answer.pdispVal) return items;
     IDispatch* collection = answer.pdispVal;   // `answer` keeps it alive
     DISPID count_id, item_id;
     if (FAILED(get_dispid_via_typeinfo(collection, L"Count", &count_id))) return items;
@@ -43,6 +39,26 @@ std::vector<_variant_t> collection_member_items(IDispatch* owner, const wchar_t*
             items.push_back(std::move(item));
     }
     return items;
+}
+}  // namespace
+
+std::vector<_variant_t> collection_member_items(IDispatch* owner, const wchar_t* member, WORD flags, int limit) {
+    if (!owner) return {};
+    DISPID member_id;
+    if (FAILED(get_dispid_via_typeinfo(owner, member, &member_id))) return {};
+    _variant_t answer;
+    if (FAILED(invoke(owner, member_id, flags, {}, &answer))) return {};
+    return collection_items(answer, limit);
+}
+
+std::vector<_variant_t> collection_method_items(IDispatch* owner, const wchar_t* method,
+                                                std::initializer_list<_variant_t> args, int limit) {
+    if (!owner) return {};
+    DISPID method_id;
+    if (FAILED(get_dispid_via_typeinfo(owner, method, &method_id))) return {};
+    _variant_t answer;
+    if (FAILED(invoke(owner, method_id, DISPATCH_METHOD, args, &answer))) return {};
+    return collection_items(answer, limit);
 }
 
 // Helper function for AddRef validation with SEH (no C++ objects allowed)

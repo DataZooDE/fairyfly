@@ -7,6 +7,7 @@
 #include "include/config/environment.h"
 #include "include/screen_reader.h"
 #include "include/gui_rules.h"
+#include "include/tree_navigation.h"
 #include "include/session_info.h"
 #include "include/action_status.h"
 #include "include/field_fill_info.h"
@@ -377,6 +378,33 @@ json ScreenReader::tree_node_json(ComGuiElement& tree, const std::string& elem_i
     return node;
 }
 
+namespace {
+/// GetAllNodeKeys also answers nodes loaded once and folded away since: mark those inside a collapsed folder
+/// "hidden" (tree_navigation.h hidden_tree_keys), asking IsFolderExpanded once per folder.
+void mark_hidden_tree_nodes(ComGuiElement& tree, json& nodes) {
+    std::vector<std::pair<std::string, std::string>> key_paths;
+    bool nested = false;
+    for (const auto& node : nodes) {
+        if (!node.is_object() || node.contains("error")) continue;
+        const std::string path = node.value("path", "");
+        nested = nested || path.find('\\') != std::string::npos;
+        key_paths.emplace_back(node.value("key", ""), path);
+    }
+    if (!nested) return;
+    try {
+        const auto hidden = hidden_tree_keys(key_paths, [&](const std::string& key) {
+            return as_tree(tree).is_folder_expanded(key).value_or(true);   // unknown: shown
+        });
+        if (hidden.empty()) return;
+        const std::set<std::string> hidden_set(hidden.begin(), hidden.end());
+        for (auto& node : nodes)
+            if (node.is_object() && hidden_set.count(node.value("key", ""))) node["hidden"] = true;
+    } catch (const std::exception& e) {
+        spdlog::debug("mark_hidden_tree_nodes|failed|error={}", e.what());
+    }
+}
+} // namespace
+
 json ScreenReader::extract_tree_data_immediately(ComGuiElementPtr element, const std::string& elem_id) {
     json tree_element;
     tree_element["id"] = elem_id;
@@ -461,6 +489,7 @@ json ScreenReader::extract_tree_data_immediately(ComGuiElementPtr element, const
                         elem_id, failed_nodes, node_keys.size());
         }
 
+        mark_hidden_tree_nodes(*element, nodes_array);
         tree_element["tree_nodes"] = nodes_array;
         tree_element["node_count"] = nodes_array.size();
 
@@ -522,6 +551,7 @@ json ScreenReader::extract_grid_data_immediately(ComGuiElementPtr element, const
             table_json["visible_row_count"] = grid_data.visible_row_count;
             redact_sensitive_header_rows(table_json);
             annotate_row_window(table_json, grid_data.row_offset, grid_data.empty_rows_trimmed);
+            if (grid_data.grid_held) table_json["grid_held"] = true;
             if (type != "GuiTableControl") {
                 const auto viewport = extract_grid_viewport_metadata(element);
                 table_json.update(viewport);

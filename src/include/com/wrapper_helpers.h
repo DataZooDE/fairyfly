@@ -23,6 +23,9 @@ int get_collection_count_checked(IDispatch* collection);
 /// Count is missing; an Item read that fails is skipped. COM exceptions propagate to the caller.
 std::vector<_variant_t> collection_member_items(IDispatch* owner, const wchar_t* member, WORD flags,
                                                 int limit = INT_MAX);
+/// The items of the collection a method returns when called with `args` (e.g. a tree's GetSubNodesCol(key)).
+std::vector<_variant_t> collection_method_items(IDispatch* owner, const wchar_t* method,
+                                                std::initializer_list<_variant_t> args, int limit = INT_MAX);
 
 /// Get an integer property from COM object (free function helper)
 inline int get_int_property(IDispatch* obj, const char* prop_name) {
