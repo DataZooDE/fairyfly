@@ -741,3 +741,12 @@ TEST_CASE("strict: Enter and F8 to an unknown window are refused", "[readonly][s
     CHECK(read_only_vkey_rule(3, -1, kEn).empty());
     CHECK(read_only_vkey_rule(12, -1, kEn).empty());
 }
+
+// The cloud link announces popup-guard/1 (libffl AgentConfig::local_judges_popups) only while the strict guard runs:
+// the gateway then lets a read-only grant answer popups and trusts this desktop to refuse what commits.
+TEST_CASE("the link judges popups locally only under the strict guard", "[readonly][link]") {
+    using fairyfly::sap::GuardMode;
+    using fairyfly::sap::local_guard_judges_popups;
+    CHECK(local_guard_judges_popups(GuardMode::Strict));
+    CHECK_FALSE(local_guard_judges_popups(GuardMode::Legacy));
+}
