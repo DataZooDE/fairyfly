@@ -447,7 +447,7 @@ TEST_CASE("command handler: F8 under --read-only runs only on a selection screen
     CHECK(scripting.calls.empty());
     scripting.guard.selection_screen = true;    // a report selection screen: F8 runs the report
     CHECK(rig.handler->handle_send_key("f8", "", 0).status == Result::Status::Success);
-    CHECK(scripting.calls == std::vector<std::string>{"send_key 8 "});
+    CHECK(scripting.calls == std::vector<std::string>{"send_key 8 wnd[0]"});   // the judged window
 }
 
 TEST_CASE("command handler: strict guard refuses F7, legacy mode still allows it", "[handler][readonly]") {
