@@ -35,6 +35,12 @@ public:
     sap::ScreenSnapshot capture_screen_snapshot() const override { return {}; }
     sap::GuardContext guard;            ///< what read_guard_context answers (strict, unknown language)
     sap::GuardContext read_guard_context() const override { return guard; }
+    std::optional<Result> preconditions;                       ///< what check_action_preconditions answers
+    mutable std::vector<std::string> precondition_checks;      ///< "target popup|dialogs" per check
+    std::optional<Result> check_action_preconditions(const std::string& target, bool popup_check) const override {
+        precondition_checks.push_back(target + (popup_check ? " popup" : " dialogs"));
+        return preconditions;
+    }
     nlohmann::json detect_modal_dialog() const override { return json::object(); }
     Result read_field(const ElementId& e, bool activate_tab) override {
         return record("read_field " + e.path + (activate_tab ? " +tab" : ""));

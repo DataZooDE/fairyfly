@@ -138,6 +138,9 @@ private:
                            const std::string& tree_action, const std::string& menu_item, int connection_id);
     void wait_for_screen_change(Result& result, const WindowId& window_before, const sap::ScreenSnapshot& snapshot_before,
                                 SapGuiScripting* snapshot_engine, int timeout_ms);
+    /// Under --read-only: "" or "@active..." as the concrete wnd[N] of the active window now, so the guard and the
+    /// action address the same window. Unchanged when the active window is unknown or the id names a window.
+    std::string concrete_window(const std::string& id) const;
     /// `@active...` with the active window's id in front; any other path unchanged.
     std::string expand_active(const std::string& path) const;
     void describe_element(const std::string& element_id, std::string& type, std::string& text, std::string& tooltip);
@@ -147,6 +150,9 @@ private:
     /// The read-only guard's view of the current screen (language, selection screen, display screen); the
     /// default context (only the mode) when no COM session is attached.
     sap::GuardContext guard_context();
+    /// Native SAP GUI dialogs that block the session and (popup_check) a target below an open modal popup: the
+    /// error to return instead of acting (SapGuiScripting::check_action_preconditions), or nullopt.
+    std::optional<Result> action_preconditions(const std::string& target, bool popup_check = true);
 
     /// Resolve and validate connection before command execution
     /// \param explicit_conn_id Optional connection ID from --connection flag

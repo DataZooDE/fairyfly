@@ -23,7 +23,10 @@ Result CommandHandler::handle_send_key(const std::string& key, const std::string
     const auto vkey = sap::parse_vkey(key);
     // Read-only: allowlist. Keys no screen makes safe are refused before anything is attached; Enter and F8 are
     // judged below once the target window and the screen (selection screen or not) are known.
-    if (read_only_ && *vkey != 0) {
+    // Shift+F8 is Export to... on the list export's "Export as" dialog: judged below, with the popup, unless it is
+    // sent to wnd[0]
+    const bool export_answer = *vkey == 20 && WindowId(window).get_index() != 0;
+    if (read_only_ && *vkey != 0 && !export_answer) {
         sap::GuardContext most_permissive;
         most_permissive.mode = sap::guard_mode();
         most_permissive.selection_screen = true;
@@ -37,17 +40,19 @@ Result CommandHandler::handle_send_key(const std::string& key, const std::string
     }
     auto* com_engine = engine_->scripting();
     if (!com_engine) return engine_mismatch("key send");
+    // Under --read-only the key goes to the window the guard judged: "" and @active are resolved once here, not
+    // again by send_key (crew review 2026-12-23)
+    const std::string target = read_only_ ? concrete_window(window) : window;
+    if (auto blocked = action_preconditions(target)) return *blocked;
     if (read_only_) {
         // The target window decides (Enter on a popup may confirm a Save/Delete dialog), and the screen decides
         // F8 (it only runs the report of a selection screen).
-        const std::string target = (window.empty() || window == "@active")
-            ? engine_->get_active_window_id().id : window;
         const auto rule = sap::read_only_vkey_rule(*vkey, WindowId(target).get_index(), guard_context());
         if (!rule.empty()) return sap::make_read_only_refusal("vkey:" + key, "Key", key, "", rule);
     }
 
-    spdlog::info("Sending VKey {} to {} on connection {}", *vkey, window, conn_result.value.id);
-    Result result = com_engine->send_key(*vkey, window);
+    spdlog::info("Sending VKey {} to {} on connection {}", *vkey, target, conn_result.value.id);
+    Result result = com_engine->send_key(*vkey, target);
     if (result.status == Result::Status::Success) {
         result.data["key"] = key;
         result.data["connection_id"] = conn_result.value.id;
@@ -78,6 +83,7 @@ Result CommandHandler::handle_close(int vkey, std::optional<int> connection_id)
     }
     auto* com_engine = engine_->scripting();
     if (!com_engine) return engine_mismatch("popup close");
+    if (auto blocked = action_preconditions("", false)) return *blocked;
 
     Result result = com_engine->close_popup(vkey);
     if (result.status == Result::Status::Success) {
@@ -95,6 +101,9 @@ Result CommandHandler::handle_screen_menu(const std::string& select_path, const 
     }
     auto* com_engine = engine_->scripting();
     if (!com_engine) return engine_mismatch("menu");
+    if (!select_path.empty()) {
+        if (auto blocked = action_preconditions(window.empty() ? "wnd[0]" : window)) return *blocked;
+    }
     if (read_only_ && !select_path.empty()) {
         // Every path segment is checked for commit words, the entry that runs must be proven safe (strict).
         // Normalized like the menu matcher does ('&' accelerators stripped) so 'Sa&ve' cannot slip past.

@@ -169,6 +169,31 @@ buttons report `selected`; buttons, tabs, check boxes and radio buttons report t
 - Status messages: an action that leaves an information, success or warning message succeeds and reports
   `status_message`. Error and abort messages (type E and A) fail with `ACTION_FAILED` or `ACTION_ABORTED`.
 
+### Blocked sessions and popups
+
+Before an action (`element click|fill|f4`, `key send`, `menu select`, `transaction start`, `popup close`) fairyfly
+checks what SAP GUI does not report through scripting:
+
+- a native SAP GUI dialog (Win32 `#32770` of this logon session's SAP GUI processes, text read with a timeout).
+  SAP GUI's "Connection to partner ... broken" / "Verbindung zum Partner ... abgebrochen" box, or a box naming the
+  connection's host, gives `SAP_CONNECTION_BROKEN`: scripting keeps answering with the stale screen. SAP GUI
+  Security asking whether a script may attach gives `SAP_GUI_SECURITY_PROMPT`; any other dialog owned by one of this
+  session's windows `SAP_GUI_DIALOG_BLOCKING`. `error.dialog` holds its title and text. Dialogs of other sessions,
+  unowned ones (SAP Logon's) that do not name the session's host, SAP's own popups and boxes parked off-screen are
+  ignored. `doctor` reports every dialog on the desktop as the check `sap_gui_dialogs`;
+- an action addressed to a window below an open modal popup (for example `wnd[0]/...` while `wnd[1]` is open) gives
+  `POPUP_OPEN` with `error.popup` (window, title): SAP accepts such an action and silently ignores it. Address the
+  popup (`@active/...`) or close it. `transaction start` and `popup close` check only for native dialogs.
+  When SAP GUI cannot say which window is active, `--read-only` refuses the action with `POPUP_STATE_UNKNOWN`
+  (the guard could not know which window it judges), also for a key or click to the active window (`""`, `@active`);
+  write mode runs it. Under `--read-only` a key or click to the active window goes to the window the guard judged
+  (`wnd[N]`), so a popup that opens in between is not answered by it.
+
+`screen read` adds two fields when they apply: `main_screen` (transaction, program, screen number and title of the
+screen under an open popup, as read last without a popup; GuiSessionInfo describes the popup itself; left out when
+the main window's title, transaction or number of controls changed since) and `hidden_toolbar_buttons` (buttons SAP GUI
+moved behind a toolbar's "More" on a narrow window, `behind_more: true`; `element click` presses them by id).
+
 ## Batch mode
 
 `batch [--file PATH] [--stop-on-error]` reads one command per line from stdin or a file and runs them in one process

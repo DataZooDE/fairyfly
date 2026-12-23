@@ -6,6 +6,7 @@
 #include "include/config/data_dir.h"
 #include "include/credential_store.h"
 #include "include/packaging.h"
+#include "include/gui_rules.h"
 
 #include <cstddef>
 #include <optional>
@@ -94,6 +95,9 @@ Check judge_engine(bool available, bool sap_logon_running = true, const std::str
 Check judge_sessions(const nlohmann::json& application_info);
 /// get_application_info threw.
 Check judge_sessions_error(const std::string& what);
+/// Visible #32770 dialogs of this logon session's SAP GUI processes: SAP GUI's "Connection to partner ... broken"
+/// box warns (SAP_CONNECTION_BROKEN); other dialogs, SAP's own popups among them, are only reported.
+Check judge_sap_gui_dialogs(const std::vector<sap::DialogFacts>& dialogs);
 
 // ---- probes (Windows; elsewhere they report "unknown") ----
 /// Name of this process's window station and of its thread's desktop ("Unknown" when it cannot be read).
