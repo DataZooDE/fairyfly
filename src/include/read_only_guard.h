@@ -41,16 +41,21 @@ struct GuardContext {
     bool display_screen = false;     // wnd[0]'s title says it only displays: its own buttons navigate
     std::string title;               // wnd[0]'s title: a commit word in it refuses F8 on a selection screen
     std::string popup_title;         // the active popup's title ("" without one): the list export's popups
+    std::string popup_program;       // GuiSessionInfo.Program while that popup is active (its dynpro's program)
+    std::string popup_screen;        // GuiSessionInfo.ScreenNumber of that dynpro ("1000")
     /// Controls found on that popup, ids relative to the popup ("usr/ctxtDY_PATH"), with their text: only the
     /// ids export_popup_probe_ids() asks for. A title alone never makes a popup the export's own.
     std::vector<std::pair<std::string, std::string>> popup_controls;
     GuardMode mode = GuardMode::Strict;
 };
 
-/// The controls (ids relative to the popup) that prove a popup with this title is the list export's own:
-/// the format choice, SAP GUI's file dialog, "Save list in file" or the "Export as" dialog. Empty when the
-/// title is none of them, so other popups cost no lookups.
-std::vector<std::string> export_popup_probe_ids(const std::string& popup_title, GuardLanguage language);
+/// The controls (ids relative to the popup) that prove a popup is the list export's own (decision 2026-12-23,
+/// "program + fields"): SAP GUI's file dialog (program SAPLSFES) and the SALV "Export as" dialog
+/// (SAPLSALV_GUI_CUL_CONFIGURATION) by their program, whatever their caller titled them; "Save list in file"
+/// (SAPLSPO5, the general list-choice popup) and the format choice by their title. Empty for any other popup, so
+/// it costs no lookups.
+std::vector<std::string> export_popup_probe_ids(const std::string& popup_title, GuardLanguage language,
+                                                const std::string& popup_program);
 
 /// A selection screen holds parameters or select-options: ids with "%_" (texts, option pushbuttons) or a
 /// "-LOW" field. `usr_ids` are the ids (or names) of the controls under wnd[0]/usr.

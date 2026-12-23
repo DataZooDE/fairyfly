@@ -618,7 +618,8 @@ GuardContext default_context() {
 
 } // namespace
 
-std::vector<std::string> export_popup_probe_ids(const std::string& popup_title, GuardLanguage language) {
+std::vector<std::string> export_popup_probe_ids(const std::string& popup_title, GuardLanguage language,
+                                                const std::string&) {
     return probe_ids(export_popup_by_title(popup_title, language));
 }
 

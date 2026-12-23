@@ -2088,7 +2088,7 @@ GuardContext ComAutomationEngine::read_guard_context() const
             if (WindowId(popup_id).get_index() > 0) {
                 context.popup_title = active->get_title();
                 // only the few ids that title asks for (none for other popups): one FindById each
-                for (const auto& relative : export_popup_probe_ids(context.popup_title, context.language)) {
+                for (const auto& relative : export_popup_probe_ids(context.popup_title, context.language, context.popup_program)) {
                     try {
                         if (const auto control = current_session_->find_element_by_id(popup_id + "/" + relative))
                             context.popup_controls.emplace_back(relative, control->get_text());
