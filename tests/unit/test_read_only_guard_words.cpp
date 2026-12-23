@@ -1,5 +1,6 @@
 // The strict (fail-closed) read-only guard: an action runs only when it is proven safe (2026-12-17).
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include "include/read_only_guard.h"
@@ -459,9 +460,25 @@ TEST_CASE("strict: F8 on a selection screen whose title names a commit is refuse
 // ---- list export to a local file (2026-12-17: allowed under --read-only) ---------------------------------------
 
 namespace {
-GuardContext with_popup(GuardContext c, const std::string& popup_title) {
+// A popup with its title and the controls the guard found on it (ids relative to the popup).
+GuardContext with_popup(GuardContext c, const std::string& popup_title,
+                        std::vector<std::pair<std::string, std::string>> controls = {}) {
     c.popup_title = popup_title;
+    c.popup_controls = std::move(controls);
     return c;
+}
+
+// The controls of each export popup, as read on A4H (2026-12-23) or as SAP GUI's file dialogs name them.
+const std::vector<std::pair<std::string, std::string>> kFormatControls = {{"usr/radRB_OTHERS", ""}};
+const std::vector<std::pair<std::string, std::string>> kFileDialogControls = {{"usr/ctxtDY_PATH", "C:\\x"},
+                                                                              {"usr/ctxtDY_FILENAME", "a.xlsx"}};
+const std::vector<std::pair<std::string, std::string>> kListSaveControls = {
+    {"usr/subSUBSCREEN_STEPLOOP:SAPLSPO5:0150/sub:SAPLSPO5:0150/radSPOPLI-SELFLAG[0,0]", "Unconverted"}};
+const std::string kExportAsFile = "usr/ssubSUB_CONFIGURATION:SAPLSALV_GUI_CUL_EXPORT_AS:0512/txtGS_EXPORT-FILE_NAME";
+const std::string kExportAsDestination =
+    "usr/ssubSUB_CONFIGURATION:SAPLSALV_GUI_CUL_EXPORT_AS:0512/cmbGS_EXPORT-DESTINATION";
+std::vector<std::pair<std::string, std::string>> export_as_controls(const std::string& destination) {
+    return {{kExportAsFile, "EXPORT_20261223_104013"}, {kExportAsDestination, destination}};
 }
 } // namespace
 
@@ -496,18 +513,24 @@ TEST_CASE("strict: export leaves every other commit refused", "[readonly][strict
 }
 
 TEST_CASE("strict: the export popups take their answers, other popups do not", "[readonly][strict][export][popup]") {
-    for (const char* title : {"Select Spreadsheet", "Save As", "Save list in file...", "Export list object to XXL"}) {
+    const std::vector<std::pair<const char*, std::vector<std::pair<std::string, std::string>>>> en = {
+        {"Select Spreadsheet", kFormatControls}, {"Save As", kFileDialogControls},
+        {"Save list in file...", kListSaveControls}};
+    for (const auto& [title, controls] : en) {
         INFO(title);
-        const auto c = with_popup(kEn, title);
+        const auto c = with_popup(kEn, title, controls);
         CHECK(matched_read_only_rule("GuiButton", "Continue (Enter)", "", "wnd[1]/tbar[0]/btn[0]", c).empty());
         CHECK(matched_read_only_rule("GuiButton", "Generate", "", "wnd[1]/tbar[0]/btn[0]", c).empty());
         CHECK(matched_read_only_rule("GuiButton", "Replace", "", "wnd[1]/tbar[0]/btn[11]", c).empty());
         CHECK(matched_read_only_rule("GuiButton", "Extend", "", "wnd[1]/tbar[0]/btn[7]", c).empty());
         CHECK(read_only_vkey_rule(0, 1, c).empty());
     }
-    for (const char* title : {"Tabellenkalkulation ausw\xC3\xA4hlen", "Speichern unter", "Liste in Datei sichern..."}) {
+    const std::vector<std::pair<const char*, std::vector<std::pair<std::string, std::string>>>> de = {
+        {"Tabellenkalkulation ausw\xC3\xA4hlen", kFormatControls}, {"Speichern unter", kFileDialogControls},
+        {"Liste in Datei sichern...", kListSaveControls}};
+    for (const auto& [title, controls] : de) {
         INFO(title);
-        const auto c = with_popup(kDe, title);
+        const auto c = with_popup(kDe, title, controls);
         CHECK(matched_read_only_rule("GuiButton", "Weiter (Enter)", "", "wnd[1]/tbar[0]/btn[0]", c).empty());
         CHECK(matched_read_only_rule("GuiButton", "Generieren", "", "wnd[1]/tbar[0]/btn[0]", c).empty());
         CHECK(matched_read_only_rule("GuiButton", "Ersetzen", "", "wnd[1]/tbar[0]/btn[11]", c).empty());
@@ -522,11 +545,84 @@ TEST_CASE("strict: the export popups take their answers, other popups do not", "
         CHECK(read_only_vkey_rule(0, 1, c) == "vkey:0");
     }
     // the export popup's own answers only: a commit word on it is still refused, and wnd[0] is not the popup
-    const auto save_as = with_popup(kEn, "Save As");
+    const auto save_as = with_popup(kEn, "Save As", kFileDialogControls);
     CHECK(matched_read_only_rule("GuiButton", "Post", "", "wnd[1]/usr/btnX", save_as) == "word:post");
     CHECK(matched_read_only_rule("GuiButton", "Generate", "", "wnd[0]/usr/btnX", save_as) == "word:generate");
     // unknown language: titles prove nothing
-    CHECK(read_only_vkey_rule(0, 1, with_popup(kUnknown, "Save As")) == "vkey:0");
+    CHECK(read_only_vkey_rule(0, 1, with_popup(kUnknown, "Save As", kFileDialogControls)) == "vkey:0");
+}
+
+// Decision 2026-12-17 ("Title + dialog fields"): a title is typed by whoever built the popup, so an application
+// popup titled "Save As" must not get its Continue for free. The export's popups are known by their own controls.
+TEST_CASE("strict: an export popup is known by its title and its own controls", "[readonly][strict][export][popup]") {
+    // the right title without the controls: an application's own popup, its answers confirm whatever it asks
+    for (const char* title : {"Select Spreadsheet", "Save As", "Save list in file...", "Export as"}) {
+        INFO(title);
+        const auto c = with_popup(kEn, title);
+        CHECK(matched_read_only_rule("GuiButton", "Continue (Enter)", "", "wnd[1]/tbar[0]/btn[0]", c) != "");
+        CHECK(read_only_vkey_rule(0, 1, c) == "vkey:0");
+    }
+    // the controls of another export popup do not count: each title has its own
+    CHECK(read_only_vkey_rule(0, 1, with_popup(kEn, "Save As", kListSaveControls)) == "vkey:0");
+    CHECK(read_only_vkey_rule(0, 1, with_popup(kEn, "Save list in file...", kFileDialogControls)) == "vkey:0");
+    // the file dialog needs both its path and its file name
+    CHECK(read_only_vkey_rule(0, 1, with_popup(kEn, "Save As", {{"usr/ctxtDY_PATH", "C:\\x"}})) == "vkey:0");
+    // a control with the right name elsewhere on the popup is not the dialog's own
+    CHECK(read_only_vkey_rule(0, 1, with_popup(kEn, "Save As", {{"usr/sub/ctxtDY_PATH", ""},
+                                                                 {"usr/sub/ctxtDY_FILENAME", ""}})) == "vkey:0");
+    // the old XXL popup is not recognised any more (no controls known): refused, fail closed
+    CHECK(read_only_vkey_rule(0, 1, with_popup(kEn, "Export list object to XXL", kFormatControls)) == "vkey:0");
+}
+
+// The SALV "Export as" dialog (SAPLSALV_GUI_CUL_EXPORT_AS, read on A4H 2026-12-23): the export of an ALV grid and
+// of a classic list in current SAP GUI. Its answer is "Export to..." (tbar[0]/btn[20], Shift+F8).
+TEST_CASE("strict: the Export as dialog exports to a local file only", "[readonly][strict][export][popup]") {
+    const auto local = with_popup(kEn, "Export as", export_as_controls("Local"));
+    CHECK(matched_read_only_rule("GuiButton", "Export to...", "Export data (Shift+F8)", "wnd[1]/tbar[0]/btn[20]", local)
+              .empty());
+    CHECK(read_only_vkey_rule(20, 1, local).empty());   // Shift+F8
+    CHECK(read_only_vkey_rule(0, 1, local).empty());
+    CHECK(read_only_vkey_rule(12, 1, local).empty());
+    const auto lokal = with_popup(kDe, "Exportieren als", export_as_controls("Lokal"));
+    CHECK(matched_read_only_rule("GuiButton", "Exportieren nach...", "Daten exportieren (Umschalt+F8)",
+                                 "wnd[1]/tbar[0]/btn[20]", lokal)
+              .empty());
+    CHECK(read_only_vkey_rule(20, 1, lokal).empty());
+    // another destination (a mail, the application server) is not a local file
+    for (const char* destination : {"Business Workplace", "Application Server", ""}) {
+        INFO(destination);
+        const auto c = with_popup(kEn, "Export as", export_as_controls(destination));
+        CHECK(matched_read_only_rule("GuiButton", "Export to...", "Export data (Shift+F8)", "wnd[1]/tbar[0]/btn[20]", c)
+                  != "");
+        CHECK(read_only_vkey_rule(20, 1, c) == "vkey:20");
+        CHECK(read_only_vkey_rule(0, 1, c) == "vkey:0");
+    }
+    // a popup without a destination field (an older dialog) is judged by its file field alone
+    const auto no_destination = with_popup(kEn, "Export as", {{kExportAsFile, "x"}});
+    CHECK(read_only_vkey_rule(20, 1, no_destination).empty());
+    // Shift+F8 is not an answer anywhere else, nor on wnd[0]
+    CHECK(read_only_vkey_rule(20, 1, with_popup(kEn, "Save As", kFileDialogControls)) == "vkey:20");
+    CHECK(read_only_vkey_rule(20, 0, local) == "vkey:20");
+    CHECK(read_only_vkey_rule(20, 1, with_popup(kEn, "Export as")) == "vkey:20");
+    // a commit word on the dialog is still refused
+    CHECK(matched_read_only_rule("GuiButton", "Export and post", "", "wnd[1]/tbar[0]/btn[21]", local) != "");
+}
+
+// The COM side looks up only what the title asks for: other popups cost nothing.
+TEST_CASE("strict: export popup probes follow the title", "[readonly][strict][export][popup]") {
+    using fairyfly::sap::export_popup_probe_ids;
+    using fairyfly::sap::GuardLanguage;
+    CHECK(export_popup_probe_ids("Save changes?", GuardLanguage::English).empty());
+    CHECK(export_popup_probe_ids("", GuardLanguage::German).empty());
+    CHECK(export_popup_probe_ids("Save As", GuardLanguage::Unknown).empty());
+    const auto save_as = export_popup_probe_ids("Save As", GuardLanguage::English);
+    CHECK(std::find(save_as.begin(), save_as.end(), "usr/ctxtDY_PATH") != save_as.end());
+    CHECK(std::find(save_as.begin(), save_as.end(), "usr/ctxtDY_FILENAME") != save_as.end());
+    const auto export_as = export_popup_probe_ids("Exportieren als", GuardLanguage::German);
+    CHECK(std::find(export_as.begin(), export_as.end(), kExportAsFile) != export_as.end());
+    CHECK(std::find(export_as.begin(), export_as.end(), kExportAsDestination) != export_as.end());
+    CHECK_FALSE(export_popup_probe_ids("Save list in file...", GuardLanguage::English).empty());
+    CHECK_FALSE(export_popup_probe_ids("Tabellenkalkulation ausw\xC3\xA4hlen", GuardLanguage::German).empty());
 }
 
 // Whether a screen is a selection screen is a property of its dynpro: remembered per screen, so a guarded action
