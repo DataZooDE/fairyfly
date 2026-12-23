@@ -238,8 +238,9 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
     // The read-only promise: a read-only grant must not run against a write-mode fairyfly.
     if (have_fill && !g.allow_write && !cfg_.allow_local_write_mode && !tools_->per_call_read_only())
         return deny("LOCAL_WRITE_MODE", "local fairyfly runs in write mode (its default since 2026.12.08) but the policy grants read-only; restart fairyfly with --read-only (or FAIRYFLY_READ_ONLY=1)");
-    // a fill, or a step fairyfly's read-only guard refuses (it runs with the guard on under a read-only grant)
-    if ((checked.writes || checked.read_only_refused) && !g.allow_write) return deny("WRITE_DENIED", "write tools are not granted");
+    // a fill, or a step fairyfly's read-only guard refuses (it runs with the guard on under a read-only grant); a step
+    // refused only because it may answer a popup runs where that guard judges the popup itself (kCapPopupGuard)
+    if (!g.allow_write && policy::needs_write_grant(checked, judges_popups())) return deny("WRITE_DENIED", "write tools are not granted");
     // a transaction list binds the screen only where fairyfly applies it per call (the gateway checks the same caps)
     if (!cfg_.local_enforces_tcodes && policy::needs_desktop_tcodes(g, tool, checked))
         return deny("TCODE_UNSUPPORTED", "your transactions are restricted, and the fairyfly on this desktop cannot enforce that; update fairyfly");
@@ -441,6 +442,13 @@ void Agent::set_link_policy(const proto::LinkPolicy& p) {
     }
 }
 
+// The local guard judges popups only where it surely runs: fairyfly's in-process dispatcher, which turns read-only on
+// for each call of a read-only grant (per_call_read_only), never fairyfly over loopback HTTP in whatever mode it was
+// started (crew F1)
+bool Agent::judges_popups() const {
+    return cfg_.local_judges_popups && !cfg_.allow_local_write_mode && tools_ && tools_->per_call_read_only();
+}
+
 std::vector<std::string> Agent::caps() const {
     std::vector<std::string> c;
     if (cfg_.recorder) {
@@ -449,6 +457,7 @@ std::vector<std::string> Agent::caps() const {
     }
     if (cfg_.local_enforces_tcodes) c.push_back(proto::kCapTcodes);
     if (cfg_.local_honours_cancel) c.push_back(proto::kCapCancel);
+    if (judges_popups()) c.push_back(proto::kCapPopupGuard);
     c.push_back(proto::kCapApproval);
     c.push_back(proto::kCapApprovalPolicy);
     return c;

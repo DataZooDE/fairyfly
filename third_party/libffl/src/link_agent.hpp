@@ -109,6 +109,9 @@ struct AgentConfig {
     // `fairyfly link` noun) does either; unmodified fairyfly over loopback HTTP never sees CallInfo.
     bool local_enforces_tcodes = false;  // applies CallInfo::tcodes with fairyfly's --tcode rules (kCapTcodes)
     bool local_honours_cancel = false;   // stops at CallInfo::cancelled() (kCapCancel)
+    // its read-only guard judges popup answers on the screen (kCapPopupGuard): set only while fairyfly's guard is strict;
+    // honoured only with LocalTools::per_call_read_only() and without allow_local_write_mode (Agent::judges_popups)
+    bool local_judges_popups = false;
     // The desktop clock's offset to the gateway (s, > 0 = behind) when an assertion was refused for clock skew, and 0
     // once an assertion verifies again; called only on a change. For the tray: the person must fix the clock.
     std::function<void(int64_t offset_s)> on_clock_skew;
@@ -140,6 +143,7 @@ public:
     bool approval_enforced() const { return enforced_.load(); }  // the last pushed setting (a tray may poll it)
     bool sap_startup_allowed() const { return startup_allowed_.load(); }
     std::vector<std::string> caps() const;  // what hello announces
+    bool judges_popups() const;  // kCapPopupGuard: local_judges_popups where the local guard surely runs
     bool refresh_local();  // reads the local tool catalog; false if fairyfly is unreachable
 
 private:

@@ -236,6 +236,11 @@ desktop relies on. `link pair` and `link run` print the state they use first (`s
   read-only guard switched on, even when this desktop allows writes.
   Its refusals say which side blocks: the organisation (the fairyfly web app, Settings, "Allow changes in SAP"; only
   an administrator can change it) or this desktop (`--read-only` / `FAIRYFLY_READ_ONLY`), or both.
+- Popup answers under a read-only grant: while fairyfly's guard is strict (not `--guard legacy` /
+  `FAIRYFLY_GUARD=legacy`), the link tells the gateway that this desktop judges popups itself (capability
+  `popup-guard/1`). The gateway then passes Enter, Shift+F8 and popup buttons of a read-only grant on to fairyfly,
+  whose guard reads the popup and runs only answers it proves safe, such as the list export's popups (docs/CLI.md).
+  Under the legacy guard the gateway keeps refusing them (`WRITE_DENIED`).
 - A grant limited to transactions (`grants.tcodes`) applies the same rules as `mcp token create --tcode` to every link
   call and batch step: the open transaction must be listed, `gui_menu_select` is refused, `gui_key_send` takes only
   Enter, F4, F8 and the page keys, and a call that ends outside the list blocks screen tools until an allowed

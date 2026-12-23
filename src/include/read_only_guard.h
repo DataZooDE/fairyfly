@@ -27,6 +27,10 @@ std::optional<GuardMode> parse_guard_mode(const std::string& value);
 /// FAIRYFLY_GUARD value means Strict (fail closed).
 GuardMode guard_mode();
 void set_guard_mode(GuardMode mode);
+/// Whether the cloud link may tell the gateway that this desktop judges popup answers itself (libffl
+/// AgentConfig::local_judges_popups, capability popup-guard/1): only the strict guard reads the popup on the screen;
+/// the legacy deny list does not, so the gateway keeps refusing popup answers of a read-only grant.
+bool local_guard_judges_popups(GuardMode mode);
 
 /// Logon languages with word tables. Unknown: no word proves an action safe.
 enum class GuardLanguage { Unknown, English, German };

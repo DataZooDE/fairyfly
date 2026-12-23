@@ -51,6 +51,10 @@ inline constexpr const char* kCapApproval = "approval/1";
 // Approval model v2: the desktop applies the link policy (ApprovalPrompt::enforced, refuses anything but a person's yes
 // while enforced). An organisation that enforces the question sends changes only to desktops that announce it.
 inline constexpr const char* kCapApprovalPolicy = "approval-policy/1";
+// The desktop's read-only guard judges a popup answer by the popup on its screen (fairyfly 2026.12.17, strict guard: the
+// list export's format and file dialogs are allowed, any other popup's Yes is not). Under a read-only grant the gateway
+// sends it steps its own mirror refuses only because they may answer a popup (policy::CallCheck::popup_judged_on_desktop).
+inline constexpr const char* kCapPopupGuard = "popup-guard/1";
 inline constexpr size_t kShotMaxBytes = 4u << 20;             // one screenshot, encoded (PNG or WebP)
 inline constexpr size_t kShotChunkBytes = 512u << 10;         // raw bytes per shot frame (base64 in the frame)
 inline constexpr size_t kStepMaxBytes = 128u << 10;           // one step frame
