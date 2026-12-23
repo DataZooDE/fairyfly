@@ -682,7 +682,7 @@ void set_guard_mode(GuardMode mode) {
     guard_mode_override() = mode;
 }
 
-bool local_guard_judges_popups(GuardMode) { return false; }
+bool local_guard_judges_popups(GuardMode mode) { return mode == GuardMode::Strict; }
 
 GuardLanguage guard_language_from_sap(const std::string& sap_language) {
     std::string v;

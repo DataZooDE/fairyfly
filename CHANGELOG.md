@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Cloud link: with the strict read-only guard the link announces that this desktop judges popup answers itself
+  (libffl `local_judges_popups`, gateway #408), so a read-only grant can answer the export's popups (Continue,
+  Generate, Export to...) while fairyfly still refuses every popup answer that commits. Not under `--guard legacy`.
+- libffl synced from the gateway (6ba5185).
 - Attaching a SAP session that another fairyfly process already uses (a CLI `session attach`, the tray, the link,
   a second MCP client) no longer breaks that process's default connection with `SESSION_TARGET_CHANGED`. The saved
   connection keeps its identity when it is the same SAP session (server session key) with the same system, client

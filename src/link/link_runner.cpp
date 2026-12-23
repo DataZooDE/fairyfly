@@ -1,6 +1,7 @@
 #include "include/link/link_state_names.h"
 #include "include/text/utf8.h"
 #include "include/link/link_runner.h"
+#include "include/read_only_guard.h"
 
 #include <algorithm>
 #include <atomic>
@@ -754,6 +755,9 @@ int run_link(const LinkOptions& o, const std::function<cli::CommandHandler&()>& 
     // the dispatcher applies the grant's transaction list and the gateway's cancel to every call (link_call_context)
     cfg.local_enforces_tcodes = true;
     cfg.local_honours_cancel = true;
+    // the strict guard reads each popup on the screen and refuses what commits (popup-guard/1, gateway #408): a
+    // read-only grant may then answer the export's popups; libffl announces it only with per-call read-only tools
+    cfg.local_judges_popups = fairyfly::sap::local_guard_judges_popups(fairyfly::sap::guard_mode());
     // The audit trail (docs/LINK.md "Audit trail"): libffl announces it and asks for steps only while the gateway's
     // policy is on; the recorder reads SAP on the main thread through `tools`, shows the notice and puts the policy
     // into the status file for the tray.
