@@ -1010,7 +1010,7 @@ TEST_CASE("trail agent: with fairyfly's recorder a recorded call yields a step f
     // the title); the assistant's answer never carries them
     rig.src->identities = {me22n(), me22n_popup()};
     rig.src->identity_calls = 0;
-    o = rig.serve(rig.req("gui_key_send", {{"key", "ENTER"}}, {{"v", 1}, {"shots", false}, {"blur", true}}));
+    o = rig.serve(rig.req("gui_screen_read", json::object(), {{"v", 1}, {"shots", false}, {"blur", true}}));
     REQUIRE(o.trail.size() == 1);
     CHECK(o.trail[0].step["v"] == 2);
     CHECK(o.trail[0].step["screen"]["before"] == json{{"tcode", "ME22N"}, {"program", "SAPLMEGUI"}, {"dynpro", "0014"},
