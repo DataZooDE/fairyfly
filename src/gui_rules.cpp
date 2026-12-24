@@ -83,7 +83,7 @@ bool is_connection_broken_text(const std::string& text, const std::string& host)
 
 DialogFinding classify_native_dialogs(const std::vector<DialogFacts>& dialogs,
                                       const std::vector<std::string>& session_window_titles,
-                                      const std::string& connection_host) {
+                                      const std::string& connection_host, const std::string& system_id) {
     std::set<std::string> own;
     for (const auto& t : session_window_titles) {
         const std::string n = lower(trim(t));

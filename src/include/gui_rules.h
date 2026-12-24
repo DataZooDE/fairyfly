@@ -42,17 +42,18 @@ struct DialogFinding {
 /// Empty when there is none.
 std::string connection_host_from_string(const std::string& connection_string);
 
-/// SAP GUI's "Connection to partner ... broken" box, in English or German, or any text naming the connection's
-/// host. SAP GUI shows it only as a Win32 dialog while scripting keeps answering with the stale screen.
+/// SAP GUI's "Connection to partner ... broken" or "auto logout" box, in English or German, or any text naming the
+/// connection's host. SAP GUI shows it only as a Win32 dialog while scripting keeps answering with the stale screen.
 bool is_connection_broken_text(const std::string& text, const std::string& host);
 
 /// Judges the native dialogs of SAP GUI's processes for one session. Ignored: dialogs parked off-screen, the SAP
 /// Logon window, dialogs owned by another session's window, and dialogs titled like one of the session's own SAP
 /// windows (SAP's popups are #32770 windows too). A broken connection wins over a security prompt, which wins over
-/// any other blocking dialog.
+/// any other blocking dialog. An unowned broken-connection box concerns the session when it names the connection's
+/// host or starts with the session's system ID ("A4H: auto logout ...": SAP GUI 8.00 shows it without an owner).
 DialogFinding classify_native_dialogs(const std::vector<DialogFacts>& dialogs,
                                       const std::vector<std::string>& session_window_titles,
-                                      const std::string& connection_host);
+                                      const std::string& connection_host, const std::string& system_id = "");
 
 // ---------------------------------------------------------------------------------------------------------------
 // Modal popups
