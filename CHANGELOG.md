@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.24
 
 - A session whose SAP connection is gone is reported as such. SAP GUI 8.00 shows its "A4H: auto logout (maximum
   user idle time exceeded)" box without an owner window and names the system, not the host: fairyfly took it for an
@@ -14,6 +14,17 @@
   next screen (it recorded no change, so the gateway's process map named the step by its technical field id). The
   new value is then the one the successful call entered; masking is unchanged. Fill descriptions name the screen
   the fields were on and the key pressed after them.
+- An ended SAP session no longer blocks every later call with `SESSION_TARGET_CHANGED` until fairyfly restarts
+  (#171). A remembered default whose session ended is forgotten: with automatic SAP startup the same call prepares
+  a session as a freshly started fairyfly would (system, client and user still checked), without it the matching
+  `SAP_AUTOSTART_*` code comes, several open sessions give `MULTIPLE_SESSIONS`, and a plain stdio server answers the
+  new `SESSION_GONE` with a hint. One matching open session is re-attached as before; a session replaced by another
+  live one still gives `SESSION_TARGET_CHANGED`; an explicit `connection` is never replaced.
+  `gui_connection_list cleanup=true` also forgets remembered targets of removed connections.
+- Audit trail: step record v2. Each recorded step carries the screen before and after it (transaction, program,
+  dynpro, popup on top, title) as far as SAP GUI reports it, read on the main thread without walking the screen.
+  The gateway's Process Explorer groups runs by it and never keeps the title. libffl synced from fairyfly-gateway
+  00968a4; docs/LINK.md.
 
 ## 2026.12.23
 
