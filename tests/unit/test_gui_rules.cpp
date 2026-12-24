@@ -146,6 +146,22 @@ TEST_CASE("an unowned SAP GUI box that names the session's system concerns it", 
         auto prefix_of_other = dialog("SAP GUI for Windows", "A4HX: auto logout (maximum user idle time exceeded)", 100, false);
         CHECK(classify_native_dialogs({prefix_of_other}, own, "bigfox", "A4H").verdict == DialogVerdict::None);
     }
+    SECTION("any SAP GUI system error box of the session's system ends it (seen live after an instance restart)") {
+        auto shutdown = dialog("SAP GUI for Windows 800",
+                               "A4H: application server shutdown\nApplication server shut down; try another application server\n"
+                               "Do you want to see the detailed error description?",
+                               1077, false);
+        CHECK(classify_native_dialogs({shutdown}, own, "bigfox", "A4H").verdict == DialogVerdict::ConnectionBroken);
+        auto german = dialog("SAP GUI für Windows 800",
+                             "A4H: Anwendungsserver heruntergefahren\nMöchten Sie die ausführliche Fehlerbeschreibung sehen?", 1077, false);
+        CHECK(classify_native_dialogs({german}, own, "bigfox", "A4H").verdict == DialogVerdict::ConnectionBroken);
+        // owned by the session's own window, the same box
+        auto owned = shutdown;
+        owned.owned_by_this_session = true;
+        CHECK(classify_native_dialogs({owned}, own, "bigfox", "A4H").verdict == DialogVerdict::ConnectionBroken);
+        // another system's error box is not this session's
+        CHECK(classify_native_dialogs({shutdown}, own, "bigfox", "PRD").verdict == DialogVerdict::None);
+    }
     SECTION("a box of another session's window stays that session's") {
         auto other = idle;
         other.owned_by_other_session = true;

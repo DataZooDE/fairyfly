@@ -729,6 +729,12 @@ TEST_CASE("trail changes: a fields fill whose then_key moves SAP on records what
         auto r = fill({{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "120"}}})}}, false);
         CHECK(r.changes.empty());
     }
+    SECTION("SAP pads values with blanks: the same value padded is no change") {
+        src->values["wnd[0]/usr/txtEKPO-MENGE"] = "120       ";
+        auto r = fill({{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "120"}}})}}, false);
+        CHECK(r.changes.empty());
+        src->values["wnd[0]/usr/txtEKPO-MENGE"] = "120";
+    }
     SECTION("a failed call claims nothing it may not have entered") {
         auto r = fill({{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "150"}}})}}, true);
         CHECK(r.changes.empty());
