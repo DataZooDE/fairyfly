@@ -79,6 +79,7 @@ bool is_connection_broken_text(const std::string& text, const std::string& host)
         "maximum user idle time",
         "automatische abmeldung",
         "leerlaufzeit",
+        "application server shut",    // "A4H: application server shutdown": the instance went down
     };
     for (const char* p : kPatterns)
         if (l.find(p) != std::string::npos) return true;
@@ -113,7 +114,11 @@ DialogFinding classify_native_dialogs(const std::vector<DialogFacts>& dialogs,
         const std::string text = lower(trim(d.text));
         const bool names_system = !sid.empty() && text.size() > sid.size() && text.compare(0, sid.size(), sid) == 0 &&
                                   text[sid.size()] == ':';
-        if (broken && (d.owned_by_this_session || names_host || names_system))
+        // SAP GUI's system error box ("A4H: <error>\n... Do you want to see the detailed error description?") for the
+        // session's system: whatever the error, the session's connection is gone (auto logout, instance shutdown, ...)
+        const bool system_error = names_system && (text.find("detailed error description") != std::string::npos ||
+                                                   text.find("ausf\xC3\xBC" "hrliche fehlerbeschreibung") != std::string::npos);
+        if ((broken || system_error) && (d.owned_by_this_session || names_host || names_system))
             return DialogFinding{DialogVerdict::ConnectionBroken, d.title, d.text};
         if (title == "sap gui security") {   // process-wide: no session owns it
             if (security.verdict == DialogVerdict::None)

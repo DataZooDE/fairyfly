@@ -638,7 +638,12 @@ ffy::link::StepRecord TrailRecorder::after(const ffy::link::StepRequest& s, cons
                     const bool pw = is_password(subject) || (!t->row && g && is_password(*g));
                     const bool bank = is_bank(subject) || (!t->row && g && is_bank(*g));
                     const bool mask = pw || (s.blur && bank);
-                    if (*was != *is || pw) {
+                    // SAP pads a field's value with blanks ("T000      "); the entered value has none
+                    const auto rtrim = [](std::string v) {
+                        while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
+                        return v;
+                    };
+                    if (rtrim(*was) != rtrim(*is) || pw) {
                         bool dup = false;
                         for (const auto& x : rec.changes) dup = dup || x.field == field;
                         if (!dup)

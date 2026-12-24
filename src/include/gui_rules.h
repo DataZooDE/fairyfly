@@ -50,7 +50,9 @@ bool is_connection_broken_text(const std::string& text, const std::string& host)
 /// Logon window, dialogs owned by another session's window, and dialogs titled like one of the session's own SAP
 /// windows (SAP's popups are #32770 windows too). A broken connection wins over a security prompt, which wins over
 /// any other blocking dialog. An unowned broken-connection box concerns the session when it names the connection's
-/// host or starts with the session's system ID ("A4H: auto logout ...": SAP GUI 8.00 shows it without an owner).
+/// host or starts with the session's system ID ("A4H: auto logout ...": SAP GUI 8.00 shows it without an owner). SAP
+/// GUI's system error box of the session's system ("A4H: ... Do you want to see the detailed error description?",
+/// e.g. after an instance shutdown) always means the connection is gone.
 DialogFinding classify_native_dialogs(const std::vector<DialogFacts>& dialogs,
                                       const std::vector<std::string>& session_window_titles,
                                       const std::string& connection_host, const std::string& system_id = "");

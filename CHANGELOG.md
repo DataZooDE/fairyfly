@@ -6,7 +6,8 @@
   user idle time exceeded)" box without an owner window and names the system, not the host: fairyfly took it for an
   unrelated dialog, so actions ran into the stale screen and `gui_transaction_start` answered
   `TRANSACTION_NOT_STARTED`. Such a box (also "connection to partner broken" naming the system ID) now gives
-  `SAP_CONNECTION_BROKEN` with a `gui_session_restart` hint; a transaction start that changed nothing looks for it
+  `SAP_CONNECTION_BROKEN` with a `gui_session_restart` hint, as does SAP GUI's system error box of the session's
+  system ("A4H: application server shutdown ... detailed error description?", seen after an instance restart); a transaction start that changed nothing looks for it
   again after the call (`error.replaces`), and `gui_session_list` marks the session (`connection_broken`,
   `blocked_by`).
 - Audit trail: a fill records every field it entered, also a `fields` fill and one whose `then_key` moved SAP to the

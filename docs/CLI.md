@@ -201,7 +201,9 @@ checks what SAP GUI does not report through scripting:
 - a native SAP GUI dialog (Win32 `#32770` of this logon session's SAP GUI processes, text read with a timeout).
   SAP GUI's "Connection to partner ... broken" / "Verbindung zum Partner ... abgebrochen" or "auto logout (maximum
   user idle time exceeded)" box, or a box naming the connection's host or starting with the session's system ID
-  ("A4H: ...", SAP GUI 8.00 shows it without an owner window), gives `SAP_CONNECTION_BROKEN`: scripting keeps
+  ("A4H: ...", SAP GUI 8.00 shows it without an owner window), or SAP GUI's system error box of the session's system
+  ("A4H: application server shutdown ... Do you want to see the detailed error description?"), gives
+  `SAP_CONNECTION_BROKEN`: scripting keeps
   answering with the stale screen. A `transaction start` that did not start and changed nothing looks again after
   the call (SAP GUI may show the box only then) and answers `SAP_CONNECTION_BROKEN` with `error.replaces`
   `TRANSACTION_NOT_STARTED`; another dialog found then is named in `error.blocked_by`. `session list` marks such
