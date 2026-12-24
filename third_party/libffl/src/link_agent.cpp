@@ -341,6 +341,7 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
         // field changes reported by local fairyfly are for the audit trail only, never for the assistant
         if (out.contains("result") && out["result"].is_object() && out["result"].contains("_meta") && out["result"]["_meta"].is_object()) {
             out["result"]["_meta"].erase("fairyfly/changes");
+            out["result"]["_meta"].erase("fairyfly/screen");
             if (out["result"]["_meta"].empty()) out["result"].erase("_meta");
         }
         o.res.t = proto::TRes; o.res.id = req.id; o.res.rpc = std::move(out); o.res.approval = verdict;
@@ -398,6 +399,11 @@ std::vector<proto::Frame> Agent::trail_frames(const StepRequest& s, StepRecord r
     proto::Frame st;
     st.t = proto::TStep; st.id = s.request_id;
     st.step = {{"v", 1}, {"description", clip(rec.description, 300)}, {"changes", changes}, {"blurred", std::max(0, rec.blurred)}, {"shots", meta}, {"withheld", withheld}};
+    // step record v2: the screens before and after, when the desktop knows them (bounded; dropped if absurd)
+    if (rec.screen.is_object() && rec.screen.dump().size() <= 4096) {
+        st.step["screen"] = rec.screen;
+        st.step["v"] = 2;
+    }
     while (st.dump().size() > proto::kStepMaxBytes && !st.step["changes"].empty()) {  // drop changes from the end
         st.step["changes"].erase(st.step["changes"].size() - 1);
         st.step["truncated"] = true;
@@ -492,6 +498,10 @@ public:
             for (auto& c : result["_meta"]["fairyfly/changes"])
                 if (c.is_object())
                     r.changes.push_back({c.value("field", ""), c.value("label", ""), c.value("old", ""), c.value("new", "")});
+        // step record v2: the screens before and after, as fairyfly reports them
+        if (result.is_object() && result.contains("_meta") && result["_meta"].is_object() && result["_meta"].contains("fairyfly/screen") &&
+            result["_meta"]["fairyfly/screen"].is_object())
+            r.screen = result["_meta"]["fairyfly/screen"];
         if (!s.shots) return r;
         {
             std::lock_guard<std::mutex> l(mu_);

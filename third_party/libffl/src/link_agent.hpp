@@ -71,6 +71,9 @@ struct StepRecord {
     int blurred = 0;          // fields blurred on the screenshots of this step
     std::vector<Screenshot> shots;
     std::string withheld;     // why screenshots were not sent (set by the agent: blur_unsupported, too_large)
+    // step record v2 (docs/PROCESS_EXPLORER.md): the SAP screen before and after the step, {"before": {tcode, program,
+    // dynpro, title, popup}, "after": {...}}; null for a desktop that does not know them
+    nlohmann::json screen;
 };
 
 // What the desktop implements: fairyfly (SAP GUI scripting) captures, diffs and blurs; ffy-link uses mcp_recorder().

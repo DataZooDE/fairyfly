@@ -183,6 +183,14 @@ table controls with custom (Z) names, classic list output (`lbl[c,r]` lines), HT
 Screens that show bank data only there should be kept out of recorded sessions. Calls run one at a time, but with several calls in flight a step's
 before/after screenshots can include the effect of another call between them.
 
+**Screens (step record v2, since 2026.12).** With every recorded step fairyfly also sends which screen it started
+and ended on: transaction, program, dynpro (four digits), the window title and whether a popup was on top
+(`{"screen": {"before": {...}, "after": {...}}}`). It is read from `GuiSessionInfo` and the active window on the main
+thread, without walking the screen's elements; a step without screenshots or changes reads only this. A screen
+SAP GUI does not report (no session yet) is left out, and the step goes as version 1. The gateway's process log
+(Admin › Processes, fairyfly-gateway `docs/PROCESS_EXPLORER.md`) uses transaction, program, dynpro and popup to
+group similar runs; it never keeps the title.
+
 **Field changes.** For `gui_element_fill` and the tools annotated `destructiveHint` (e.g. `gui_key_send`,
 `gui_element_click`): the target of a fill, read before and after, and every input field on the screen whose value
 changed, as `{field: SAP id, label: screen label, old, new}`, at most 200. Values of password fields are always

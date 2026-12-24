@@ -412,6 +412,40 @@ bool TrailRecorder::changes_sap(const std::string& tool) const {
     return change_tools_.count(tool) > 0;
 }
 
+namespace {
+/// At most `n` bytes of `s`, never splitting a UTF-8 sequence (the record is JSON: it must stay valid UTF-8).
+std::string cut_utf8(const std::string& s, size_t n) {
+    if (s.size() <= n) return s;
+    size_t end = n;
+    while (end > 0 && (static_cast<unsigned char>(s[end]) & 0xC0) == 0x80) end--;
+    return s.substr(0, end);
+}
+}  // namespace
+
+json screen_json(const ScreenIdentity& id) {
+    if (!id.known) return nullptr;
+    // SAP GUI reports the screen number as an integer; SAP writes dynpros with four digits (0014)
+    std::string dynpro = cut_utf8(id.dynpro, 10);
+    if (!dynpro.empty() && dynpro.size() < 4 && dynpro.find_first_not_of("0123456789") == std::string::npos)
+        dynpro.insert(0, 4 - dynpro.size(), '0');
+    return {{"tcode", cut_utf8(id.transaction, 40)}, {"program", cut_utf8(id.program, 40)}, {"dynpro", dynpro},
+            {"title", cut_utf8(id.title, 200)}, {"popup", !id.window_id.empty() && id.window_id != "wnd[0]"}};
+}
+
+ScreenIdentity TrailRecorder::identity() {
+    if (!o_.source || !o_.run_on_main) return {};
+    auto out = std::make_shared<ScreenIdentity>();
+    auto source = o_.source;
+    const bool ran = o_.run_on_main([out, source] {
+        try {
+            *out = source->identity();
+        } catch (...) {
+            *out = ScreenIdentity{};
+        }
+    });
+    return ran ? *out : ScreenIdentity{};
+}
+
 std::optional<TrailRecorder::Snapshot> TrailRecorder::snapshot(const ffy::link::StepRequest& s, bool shot) {
     if (!o_.source || !o_.run_on_main) return std::nullopt;
     auto out = std::make_shared<Snapshot>();
@@ -422,6 +456,11 @@ std::optional<TrailRecorder::Snapshot> TrailRecorder::snapshot(const ffy::link::
     const bool ran = o_.run_on_main([out, source, blur, shot, target] {
         try {
             out->state = source->state([shot, blur](const Field& f) { return shot && must_blur(f, blur); });
+            try {  // after state(), which waited for a busy session
+                out->identity = source->identity();
+            } catch (...) {
+                out->identity = ScreenIdentity{};
+            }
             if (shot) out->raw_png = source->capture_png(out->state.window_id);
             if (target && out->state.complete) {
                 std::string id = relative_id(target->element);
@@ -446,10 +485,20 @@ std::optional<TrailRecorder::Snapshot> TrailRecorder::snapshot(const ffy::link::
 
 void TrailRecorder::before(const ffy::link::StepRequest& s) {
     try {
-        if (!s.shots && !changes_sap(s.tool)) return;  // nothing to compare against: after() describes it
+        Pending p;
+        if (!s.shots && !changes_sap(s.tool)) {
+            // nothing to compare against (after() describes it); only the screen it starts on (step record v2)
+            p.identity = identity();
+            if (!p.identity.known) return;
+            std::lock_guard<std::mutex> l(mu_);
+            if (pending_.size() >= 16) pending_.clear();  // steps whose after() never came
+            pending_[s.request_id] = std::move(p);
+            return;
+        }
         auto snap = snapshot(s, s.shots);
         if (!snap) return;
-        Pending p;
+        p.identity = std::move(snap->identity);
+        p.snapshot = true;
         p.state = std::move(snap->state);
         p.target_value = std::move(snap->target_value);
         if (s.shots) {
@@ -470,10 +519,12 @@ ffy::link::StepRecord TrailRecorder::after(const ffy::link::StepRequest& s, cons
     ffy::link::StepRecord rec;
     const bool failed = result.is_object() && result.contains("isError") && result["isError"].is_boolean() && result["isError"].get<bool>();
     std::optional<Pending> before;
+    ScreenIdentity before_screen;
     {
         std::lock_guard<std::mutex> l(mu_);
         if (auto i = pending_.find(s.request_id); i != pending_.end()) {
-            before = std::move(i->second);
+            before_screen = i->second.identity;
+            if (i->second.snapshot) before = std::move(i->second);  // otherwise only the screen it started on
             pending_.erase(i);
         }
     }
@@ -534,6 +585,11 @@ ffy::link::StepRecord TrailRecorder::after(const ffy::link::StepRequest& s, cons
     } catch (const std::exception& e) {
         spdlog::warn("audit trail: after {} failed: {}", s.tool, e.what());
     }
+    // step record v2: the screens around the step, as far as SAP GUI told them
+    json screen = json::object();
+    if (before_screen.known) screen["before"] = screen_json(before_screen);
+    if (now && now->identity.known) screen["after"] = screen_json(now->identity);
+    if (!screen.empty()) rec.screen = std::move(screen);
     try {
         rec.description = describe(s.tool, s.args, before ? &before->state : nullptr, now ? &now->state : nullptr, rec.changes, failed);
     } catch (const std::exception&) {
