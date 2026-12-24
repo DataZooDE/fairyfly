@@ -674,6 +674,83 @@ TEST_CASE("trail changes: old and new values, passwords always masked, bank valu
     CHECK(kr.description.rfind("Pressed 11", 0) == 0);
 }
 
+TEST_CASE("trail changes: a fields fill whose then_key moves SAP on records what it entered on the screen it left", "[trail]") {
+    auto src = std::make_shared<FakeSource>();
+    auto rec = direct_recorder(src);
+    ScreenState next;  // the screen SAP shows after Enter: none of the filled fields
+    next.complete = true;
+    next.window_id = "wnd[0]";
+    next.title = "Display Vendor: Overview";
+    next.fields = {field("wnd[0]", "GuiMainWindow", Rect{100, 50, 400, 300}),
+                   field("wnd[0]/usr/txtLFA1-NAME1", "GuiTextField", {}, "Name", "Kessler")};
+    const ScreenState first = src->screen;
+    auto fill = [&](json args, bool failed) {
+        auto s = step("gui_element_fill", false, true, std::move(args));
+        src->screen = first;
+        rec->before(s);
+        src->screen = next;  // the call filled the fields, pressed Enter and SAP moved on
+        return rec->after(s, {{"isError", failed}});
+    };
+
+    SECTION("each filled field: the old value from before, the new one the call entered, labels from the screen") {
+        auto r = fill({{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "150"}},
+                                               {{"element", "wnd[0]/usr/txtLFBK-BANKN"}, {"value", "0099999999"}},
+                                               {{"element", "wnd[0]/usr/pwdRSYST-BCODE"}, {"value", "hunter2"}}})},
+                       {"then_key", "enter"}},
+                      false);
+        REQUIRE(r.changes.size() == 3);
+        CHECK(r.changes[0].field == "wnd[0]/usr/txtEKPO-MENGE");
+        CHECK(r.changes[0].label == "Quantity");
+        CHECK(r.changes[0].old_value == "120");
+        CHECK(r.changes[0].new_value == "150");
+        CHECK(r.changes[1].field == "wnd[0]/usr/txtLFBK-BANKN");
+        CHECK(r.changes[1].old_value == ffy::proto::kMasked);  // blurring on: bank values masked
+        CHECK(r.changes[1].new_value == ffy::proto::kMasked);
+        CHECK(r.changes[2].field == "wnd[0]/usr/pwdRSYST-BCODE");
+        CHECK(r.changes[2].old_value == ffy::proto::kMasked);  // passwords always
+        CHECK(r.changes[2].new_value == ffy::proto::kMasked);
+        // described on the screen the fields were on, never with a value
+        CHECK(r.description == "Changed Quantity, Bank Account and Password on \"Change Vendor: Bank Details\"");
+        CHECK(r.description.find("150") == std::string::npos);
+    }
+    SECTION("a single-element fill that leaves the screen too") {
+        auto r = fill({{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "150"}}, false);
+        REQUIRE(r.changes.size() == 1);
+        CHECK(r.changes[0].old_value == "120");
+        CHECK(r.changes[0].new_value == "150");
+    }
+    SECTION("clear empties the field") {
+        auto r = fill({{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"clear", true}}})}}, false);
+        REQUIRE(r.changes.size() == 1);
+        CHECK(r.changes[0].old_value == "120");
+        CHECK(r.changes[0].new_value == "");
+    }
+    SECTION("the same value as before is no change") {
+        auto r = fill({{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "120"}}})}}, false);
+        CHECK(r.changes.empty());
+    }
+    SECTION("a failed call claims nothing it may not have entered") {
+        auto r = fill({{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "150"}}})}}, true);
+        CHECK(r.changes.empty());
+        CHECK(r.description == "Filled Quantity on \"Change Vendor: Bank Details\" (failed)");
+    }
+    SECTION("a field that was not on the screen before is not reported (its label and masking are unknown)") {
+        auto r = fill({{"fields", json::array({{{"element", "wnd[0]/usr/txtZZ_UNKNOWN"}, {"value", "1"}}})}}, false);
+        CHECK(r.changes.empty());
+    }
+    SECTION("a fields fill that stays on the screen reads the new values from SAP, as SAP formatted them") {
+        auto s = step("gui_element_fill", false, true,
+                      {{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "150"}}})}});
+        src->screen = first;
+        rec->before(s);
+        src->values["wnd[0]/usr/txtEKPO-MENGE"] = "150.000";
+        auto r = rec->after(s, {{"isError", false}});
+        REQUIRE(r.changes.size() == 1);
+        CHECK(r.changes[0].new_value == "150.000");
+        src->values["wnd[0]/usr/txtEKPO-MENGE"] = "120";
+    }
+}
+
 TEST_CASE("trail descriptions: one short line per step without values", "[trail]") {
     ScreenState s = logon_screen();
     CHECK(describe("gui_transaction_start", {{"code", "ME23N"}}, nullptr, &s, {}, false) == "Opened transaction ME23N \"Change Vendor: Bank Details\"");
