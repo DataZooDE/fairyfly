@@ -81,6 +81,35 @@ class ComScreenSource : public ScreenSource {
 public:
     explicit ComScreenSource(std::function<ComGuiSessionPtr()> session) : session_(std::move(session)) {}
 
+    ScreenIdentity identity() override {
+        ScreenIdentity id;
+        try {
+            auto session = session_ ? session_() : nullptr;
+            if (!session) return id;
+            try {
+                if (session->is_busy()) session->wait_for_completion(2000);
+            } catch (const std::exception&) {
+            }
+            auto window = session->get_active_window();
+            if (!window) return id;
+            id.window_id = relative_id(window->get_id());
+            try {
+                id.title = window->get_title();
+            } catch (const std::exception&) {
+            }
+            try {
+                id.transaction = session->get_transaction_code();
+            } catch (const std::exception&) {
+            }
+            id.program = session->get_program();        // never throw: empty when unreadable
+            id.dynpro = session->get_screen_number();
+            id.known = !id.window_id.empty() && (!id.transaction.empty() || !id.program.empty());
+        } catch (const std::exception&) {
+            id = ScreenIdentity{};
+        }
+        return id;
+    }
+
     ScreenState state(const std::function<bool(const Field&)>& needs_rect) override {
         ScreenState s;
         try {

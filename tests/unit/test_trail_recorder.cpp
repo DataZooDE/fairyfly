@@ -126,6 +126,15 @@ struct FakeSource : ScreenSource {
     std::vector<std::thread::id> threads;
     int captures = 0;
     bool fail_capture = false;
+    /// what identity() answers, one per call (the last repeats); empty: SAP GUI does not tell
+    std::vector<ScreenIdentity> identities;
+    size_t identity_calls = 0;
+    ScreenIdentity identity() override {
+        std::lock_guard<std::mutex> l(mu);
+        threads.push_back(std::this_thread::get_id());
+        if (identities.empty()) return {};
+        return identities[std::min(identity_calls++, identities.size() - 1)];
+    }
     ScreenState state(const std::function<bool(const Field&)>& needs_rect) override {
         std::lock_guard<std::mutex> l(mu);
         threads.push_back(std::this_thread::get_id());
@@ -150,6 +159,26 @@ struct FakeSource : ScreenSource {
         return v->second;
     }
 };
+
+ScreenIdentity me22n() {
+    ScreenIdentity i;
+    i.known = true;
+    i.window_id = "wnd[0]";
+    i.transaction = "ME22N";
+    i.program = "SAPLMEGUI";
+    i.dynpro = "0014";
+    i.title = "Standard PO 4500017 Created by Kessler";
+    return i;
+}
+
+ScreenIdentity me22n_popup() {
+    ScreenIdentity i = me22n();
+    i.window_id = "wnd[1]";
+    i.program = "SAPLSPO1";
+    i.dynpro = "0500";
+    i.title = "Save Document";
+    return i;
+}
 
 ffy::link::StepRequest step(const std::string& tool, bool shots, bool blur, json args = json::object()) {
     ffy::link::StepRequest s;
@@ -197,6 +226,94 @@ void set_env(const char* name, const char* value) {
 }  // namespace
 
 // ---- the field list -----------------------------------------------------------------------------------------------
+
+TEST_CASE("trail screen: step record v2 describes a screen by transaction, program, dynpro, title and popup", "[trail]") {
+    CHECK(screen_json(ScreenIdentity{}).is_null());  // SAP GUI did not tell
+    CHECK(screen_json(me22n()) == json{{"tcode", "ME22N"}, {"program", "SAPLMEGUI"}, {"dynpro", "0014"},
+                                       {"title", "Standard PO 4500017 Created by Kessler"}, {"popup", false}});
+    CHECK(screen_json(me22n_popup())["popup"] == true);
+    ScreenIdentity n = me22n();
+    n.dynpro = "14";  // SAP GUI's ScreenNumber is an integer
+    CHECK(screen_json(n)["dynpro"] == "0014");
+    n.dynpro = "9000";
+    CHECK(screen_json(n)["dynpro"] == "9000");
+    // a title cut inside a multi-byte character stays valid UTF-8
+    n.title = std::string(199, 'a') + "\xc3\xa4" "bc";  // "ä" across byte 200
+    CHECK_NOTHROW(screen_json(n).dump());
+    CHECK(screen_json(n)["title"].get<std::string>().size() == 199);
+    // bounded: an absurd title is cut, so the record stays within the step's 4 KiB for screens
+    ScreenIdentity big = me22n();
+    big.title = std::string(5000, 'x');
+    CHECK(screen_json(big)["title"].get<std::string>().size() <= 200);
+    big.program = std::string(500, 'P');
+    CHECK(screen_json(big)["program"].get<std::string>().size() <= 40);
+    CHECK(screen_json(big).dump().size() <= 1024);
+}
+
+TEST_CASE("trail recorder: every recorded step carries the screen before and after it (step record v2)", "[trail]") {
+    auto src = std::make_shared<FakeSource>();
+    auto rec = direct_recorder(src);
+
+    // a key press without screenshots or changes: the screens are still read, before and after
+    src->identities = {me22n(), me22n_popup()};
+    auto k = step("gui_key_send", false, true, {{"key", "ENTER"}});
+    rec->before(k);
+    auto kr = rec->after(k, json::object());
+    REQUIRE(kr.screen.is_object());
+    CHECK(kr.screen["before"] == screen_json(me22n()));
+    CHECK(kr.screen["after"] == screen_json(me22n_popup()));
+    CHECK(src->captures == 0);  // no screenshot for it
+
+    // with screenshots and a change: the same, read in the same pass as the elements
+    src->identities = {me22n(), me22n()};
+    src->identity_calls = 0;
+    auto f = step("gui_element_fill", true, true, {{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "150"}});
+    rec->before(f);
+    src->values["wnd[0]/usr/txtEKPO-MENGE"] = "150";
+    auto fr = rec->after(f, json::object());
+    CHECK(fr.screen["before"] == screen_json(me22n()));
+    CHECK(fr.screen["after"] == screen_json(me22n()));
+    CHECK(fr.shots.size() == 2);
+
+    // before() never came (the step started before the policy): only the screen after it
+    src->identities = {me22n()};
+    src->identity_calls = 0;
+    auto lone = step("gui_key_send", false, true);
+    auto lr = rec->after(lone, json::object());
+    CHECK_FALSE(lr.screen.contains("before"));
+    CHECK(lr.screen["after"] == screen_json(me22n()));
+
+    // SAP GUI does not tell (no session, an older SAP GUI): no screen, a v1 step
+    src->identities.clear();
+    auto u = step("gui_key_send", false, true);
+    rec->before(u);
+    CHECK(rec->after(u, json::object()).screen.is_null());
+}
+
+TEST_CASE("trail recorder: the screens are read on the main thread only", "[trail][link]") {
+    auto src = std::make_shared<FakeSource>();
+    src->identities = {me22n()};
+    std::thread::id main_id;
+    RecorderOptions o;
+    o.source = src;
+    std::mutex m;
+    o.run_on_main = [&](std::function<void()> fn) {
+        std::thread t([&] {
+            std::lock_guard<std::mutex> l(m);
+            main_id = std::this_thread::get_id();
+            fn();
+        });
+        t.join();
+        return true;
+    };
+    TrailRecorder rec(o);
+    auto s = step("gui_key_send", false, true);
+    rec.before(s);
+    auto r = rec.after(s, json::object());
+    CHECK(r.screen.is_object());
+    REQUIRE_FALSE(src->threads.empty());
+    for (auto& id : src->threads) CHECK(id != std::this_thread::get_id());
+}
 
 TEST_CASE("trail fields: password and bank fields are recognised by SAP name, control type and screen label", "[trail]") {
     // bank fields (libffl's list: the gateway masks the same ones)
@@ -888,6 +1005,19 @@ TEST_CASE("trail agent: with fairyfly's recorder a recorded call yields a step f
     REQUIRE(o.trail.size() == 1);
     CHECK(o.trail[0].step["changes"][0]["old"] == "120");
     CHECK(o.trail[0].step["changes"][0]["new"] == "150");
+
+    // step record v2: the screens before and after go with the step (the gateway's process log keeps them without
+    // the title); the assistant's answer never carries them
+    rig.src->identities = {me22n(), me22n_popup()};
+    rig.src->identity_calls = 0;
+    o = rig.serve(rig.req("gui_screen_read", json::object(), {{"v", 1}, {"shots", false}, {"blur", true}}));
+    REQUIRE(o.trail.size() == 1);
+    CHECK(o.trail[0].step["v"] == 2);
+    CHECK(o.trail[0].step["screen"]["before"] == json{{"tcode", "ME22N"}, {"program", "SAPLMEGUI"}, {"dynpro", "0014"},
+                                                      {"title", "Standard PO 4500017 Created by Kessler"}, {"popup", false}});
+    CHECK(o.trail[0].step["screen"]["after"]["popup"] == true);
+    CHECK(o.res.rpc.dump().find("SAPLMEGUI") == std::string::npos);
+    rig.src->identities.clear();
 
     // the call did not ask for a record: nothing
     o = rig.serve(rig.req("gui_screen_read", json::object(), nullptr));

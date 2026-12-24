@@ -62,6 +62,20 @@ struct ScreenState {
     std::vector<Field> fields;
 };
 
+/// Which screen SAP GUI shows (step record v2, fairyfly-gateway docs/PROCESS_EXPLORER.md): cheap to read, no
+/// element walk. `known` is false when SAP GUI does not tell (no session yet, a read failed).
+struct ScreenIdentity {
+    bool known = false;
+    std::string window_id;    ///< the active window: wnd[0], or wnd[1].. for a popup
+    std::string transaction;  ///< GuiSessionInfo.Transaction
+    std::string program;      ///< GuiSessionInfo.Program
+    std::string dynpro;       ///< GuiSessionInfo.ScreenNumber, as text
+    std::string title;        ///< the active window's title
+};
+
+/// The step record's form of a screen: {tcode, program, dynpro, title, popup}, each text bounded; null when unknown.
+nlohmann::json screen_json(const ScreenIdentity& id);
+
 /// 8-bit RGB pixels, row-major, 3 bytes per pixel.
 struct Image {
     int width = 0, height = 0;
@@ -82,6 +96,8 @@ public:
     /// The current value of one element (gui_element_fill's target); a grid cell when row/column are given.
     /// nullopt when it cannot be read.
     virtual std::optional<std::string> value(const std::string& element_id, std::optional<int> row, const std::string& column) = 0;
+    /// The screen the session shows (step record v2). Never throws; unknown by default.
+    virtual ScreenIdentity identity() { return {}; }
 };
 
 // ---- the field list (one place; libffl holds the actual list) -----------------------------------------------------
@@ -184,17 +200,22 @@ public:
 
 private:
     struct Snapshot {
+        ScreenIdentity identity;
         ScreenState state;
         std::string raw_png;
         std::optional<std::string> target_value;  ///< gui_element_fill: the target's value
     };
     std::optional<Snapshot> snapshot(const ffy::link::StepRequest& s, bool shot);
+    /// Only the screen identity (a step without screenshots or changes); unknown when the main thread is busy.
+    ScreenIdentity identity();
 
     RecorderOptions o_;
     mutable std::mutex mu_;
     ffy::proto::TrailPolicy policy_;
     std::set<std::string> change_tools_;
     struct Pending {
+        ScreenIdentity identity;
+        bool snapshot = false;  ///< state, shot and target_value were read (not only the identity)
         ScreenState state;
         std::optional<Shot> shot;
         std::optional<std::string> target_value;
