@@ -710,7 +710,7 @@ TEST_CASE("trail changes: a fields fill whose then_key moves SAP on records what
         CHECK(r.changes[2].old_value == ffy::proto::kMasked);  // passwords always
         CHECK(r.changes[2].new_value == ffy::proto::kMasked);
         // described on the screen the fields were on, never with a value
-        CHECK(r.description == "Changed Quantity, Bank Account and Password on \"Change Vendor: Bank Details\"");
+        CHECK(r.description == "Changed Quantity, Bank Account and Password on \"Change Vendor: Bank Details\", then pressed Enter");
         CHECK(r.description.find("150") == std::string::npos);
     }
     SECTION("a single-element fill that leaves the screen too") {

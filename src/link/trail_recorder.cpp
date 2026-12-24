@@ -1,4 +1,5 @@
 #include "include/link/trail_recorder.h"
+#include "include/fill_fields.h"
 
 #include <algorithm>
 #include <cctype>
@@ -275,15 +276,21 @@ const Field* find_field(const ScreenState* s, const std::string& id) {
 }
 std::string quoted(const std::string& s) { return "\"" + s + "\""; }
 std::string name_of(const ffy::link::FieldChange& c) { return c.label.empty() ? leaf(c.field) : c.label; }
-std::string list_names(const std::vector<ffy::link::FieldChange>& changes) {
+/// "A", "A and B", "A, B and C", "A, B, C and 2 more"
+std::string list_words(const std::vector<std::string>& names) {
     std::string out;
-    const size_t shown = std::min<size_t>(changes.size(), 3);
+    const size_t shown = std::min<size_t>(names.size(), 3);
     for (size_t i = 0; i < shown; i++) {
-        if (i > 0) out += i + 1 == shown && changes.size() == shown ? " and " : ", ";
-        out += name_of(changes[i]);
+        if (i > 0) out += i + 1 == shown && names.size() == shown ? " and " : ", ";
+        out += names[i];
     }
-    if (changes.size() > shown) out += " and " + std::to_string(changes.size() - shown) + " more";
+    if (names.size() > shown) out += " and " + std::to_string(names.size() - shown) + " more";
     return out;
+}
+std::string list_names(const std::vector<ffy::link::FieldChange>& changes) {
+    std::vector<std::string> names;
+    for (const auto& c : changes) names.push_back(name_of(c));
+    return list_words(names);
 }
 std::string str_arg(const json& args, const char* key) {
     return args.is_object() && args.contains(key) && args[key].is_string() ? args[key].get<std::string>() : std::string();
@@ -311,9 +318,19 @@ std::string describe(const std::string& tool, const json& args, const ScreenStat
         const std::string code = str_arg(args, "code");
         d = "Opened transaction " + code + (title.empty() ? std::string() : " " + quoted(title));
     } else if (tool == "gui_element_fill") {
-        const auto target = fill_target(args);
-        if (!changes.empty()) d = "Changed " + list_names(changes) + on;
-        else d = "Filled " + (target ? element_name(before, target->element) : std::string("a field")) + on;
+        // the fields were on the screen the call started on (then_key may have moved SAP on)
+        const ScreenState* where = before && !before->title.empty() ? before : now;
+        const std::string on_fields = where && !where->title.empty() ? " on " + quoted(where->title) : std::string();
+        if (!changes.empty()) {
+            d = "Changed " + list_names(changes) + on_fields;
+        } else {
+            std::vector<std::string> names;
+            for (const auto& t : fill_targets(args)) names.push_back(element_name(before, t.element));
+            d = "Filled " + (names.empty() ? std::string("a field") : list_words(names)) + on_fields;
+        }
+        const std::string key = str_arg(args, "then_key");
+        if (key == "enter") d += ", then pressed Enter";
+        else if (key == "f8") d += ", then pressed F8";
     } else if (tool == "gui_element_click") {
         d = "Clicked " + element_name(before, str_arg(args, "element").empty() ? str_arg(args, "id") : str_arg(args, "element")) + on;
     } else if (tool == "gui_key_send") {
@@ -382,7 +399,36 @@ std::optional<FillTarget> fill_target(const json& args) {
     if (t.element.empty()) return std::nullopt;
     if (args.contains("row") && args["row"].is_number_integer()) t.row = args["row"].get<int>();
     if (args.contains("column") && args["column"].is_string()) t.column = args["column"].get<std::string>();
+    const bool checkbox = args.contains("checkbox") && args["checkbox"].is_boolean() && args["checkbox"].get<bool>();
+    const bool clear = args.contains("clear") && args["clear"].is_boolean() && args["clear"].get<bool>();
+    if (!checkbox) {
+        if (clear) t.value = std::string();
+        else if (args.contains("value") && args["value"].is_string()) t.value = args["value"].get<std::string>();
+    }
     return t;
+}
+
+std::vector<FillTarget> fill_targets(const json& args) {
+    std::vector<FillTarget> out;
+    if (!args.is_object()) return out;
+    const auto fields = args.find("fields");
+    if (fields == args.end() || !fields->is_array()) {
+        if (auto t = fill_target(args)) out.push_back(std::move(*t));
+        return out;
+    }
+    for (const auto& entry : *fields) {
+        if (out.size() >= sap::kMaxFillFields) break;
+        std::string why;
+        auto f = sap::parse_fill_field(entry, why, sap::kMaxFillListRow);
+        if (!f) continue;
+        FillTarget t;
+        t.element = f->element;
+        t.row = f->row;
+        t.column = f->column;
+        if (!f->checkbox) t.value = f->clear ? std::string() : f->value;
+        out.push_back(std::move(t));
+    }
+    return out;
 }
 
 TrailRecorder::TrailRecorder(RecorderOptions options) : o_(std::move(options)) {}
@@ -451,9 +497,9 @@ std::optional<TrailRecorder::Snapshot> TrailRecorder::snapshot(const ffy::link::
     auto out = std::make_shared<Snapshot>();
     auto source = o_.source;
     const bool blur = s.blur;
-    std::optional<FillTarget> target;
-    if (s.tool == "gui_element_fill") target = fill_target(s.args);
-    const bool ran = o_.run_on_main([out, source, blur, shot, target] {
+    std::vector<FillTarget> targets;
+    if (s.tool == "gui_element_fill") targets = fill_targets(s.args);
+    const bool ran = o_.run_on_main([out, source, blur, shot, targets] {
         try {
             out->state = source->state([shot, blur](const Field& f) { return shot && must_blur(f, blur); });
             try {  // after state(), which waited for a busy session
@@ -462,13 +508,17 @@ std::optional<TrailRecorder::Snapshot> TrailRecorder::snapshot(const ffy::link::
                 out->identity = ScreenIdentity{};
             }
             if (shot) out->raw_png = source->capture_png(out->state.window_id);
-            if (target && out->state.complete) {
-                std::string id = relative_id(target->element);
-                if (id.rfind("@active", 0) == 0 && !out->state.window_id.empty()) id = out->state.window_id + id.substr(7);
-                // only a field found on the screen: its label decides the masking (and a password is never read)
-                const Field* f = find_field(&out->state, id);
-                if (f && is_password(*f)) out->target_value = std::string();
-                else if (f) out->target_value = source->value(f->id, target->row, target->column);
+            if (out->state.complete) {
+                for (const auto& target : targets) {
+                    std::optional<std::string> v;
+                    std::string id = relative_id(target.element);
+                    if (id.rfind("@active", 0) == 0 && !out->state.window_id.empty()) id = out->state.window_id + id.substr(7);
+                    // only a field found on the screen: its label decides the masking (and a password is never read)
+                    const Field* f = find_field(&out->state, id);
+                    if (f && is_password(*f)) v = std::string();
+                    else if (f) v = source->value(f->id, target.row, target.column);
+                    out->target_values.push_back(std::move(v));
+                }
             }
         } catch (const std::exception& e) {
             spdlog::warn("audit trail: reading the screen failed: {}", e.what());
@@ -500,7 +550,7 @@ void TrailRecorder::before(const ffy::link::StepRequest& s) {
         p.identity = std::move(snap->identity);
         p.snapshot = true;
         p.state = std::move(snap->state);
-        p.target_value = std::move(snap->target_value);
+        p.target_values = std::move(snap->target_values);
         if (s.shots) {
             std::string why;
             p.shot = make_shot(snap->raw_png, p.state, s.blur, &why);
@@ -548,11 +598,29 @@ ffy::link::StepRecord TrailRecorder::after(const ffy::link::StepRequest& s, cons
         }
         if (changes_sap(s.tool) && before && now) {
             if (s.tool == "gui_element_fill") {
-                if (auto t = fill_target(s.args); t && before->target_value && now->target_value) {
-                    std::string id = relative_id(t->element);
-                    if (id.rfind("@active", 0) == 0 && !now->state.window_id.empty()) id = now->state.window_id + id.substr(7);
+                const auto targets = fill_targets(s.args);
+                for (size_t ti = 0; ti < targets.size() && ti < before->target_values.size(); ++ti) {
+                    if (rec.changes.size() >= proto::kStepMaxChanges) break;
+                    const FillTarget* t = &targets[ti];
+                    const std::optional<std::string>& was = before->target_values[ti];
+                    if (!was) continue;  // not on the screen before: its label and masking are unknown
+                    // "@active/..." names another field when the call closed or opened a window
+                    const bool moved = relative_id(t->element).rfind("@active", 0) == 0 &&
+                                       before->state.window_id != now->state.window_id;
+                    std::optional<std::string> is =
+                        !moved && ti < now->target_values.size() ? now->target_values[ti] : std::nullopt;
+                    // the field left with the screen (then_key, or SAP moved on): what the call entered, when it succeeded
+                    if (!is && !failed) is = t->value;
+                    if (!is) continue;
+                    // "@active/..." is the window that was active before the call; after it may be another one
+                    const auto resolve = [&](const ScreenState& st) {
+                        std::string id = relative_id(t->element);
+                        if (id.rfind("@active", 0) == 0 && !st.window_id.empty()) id = st.window_id + id.substr(7);
+                        return id;
+                    };
+                    const std::string id = resolve(before->state);
                     const Field* f = find_field(&before->state, id);
-                    const Field* g = find_field(&now->state, id);
+                    const Field* g = moved ? nullptr : find_field(&now->state, resolve(now->state));
                     if (!f) f = g;
                     Field target = f ? *f : Field{};
                     if (!f) target.id = id;
@@ -570,9 +638,13 @@ ffy::link::StepRecord TrailRecorder::after(const ffy::link::StepRequest& s, cons
                     const bool pw = is_password(subject) || (!t->row && g && is_password(*g));
                     const bool bank = is_bank(subject) || (!t->row && g && is_bank(*g));
                     const bool mask = pw || (s.blur && bank);
-                    if (*before->target_value != *now->target_value || pw)
-                        rec.changes.push_back({field, label, mask ? std::string(proto::kMasked) : *before->target_value,
-                                               mask ? std::string(proto::kMasked) : *now->target_value});
+                    if (*was != *is || pw) {
+                        bool dup = false;
+                        for (const auto& x : rec.changes) dup = dup || x.field == field;
+                        if (!dup)
+                            rec.changes.push_back({field, label, mask ? std::string(proto::kMasked) : *was,
+                                                   mask ? std::string(proto::kMasked) : *is});
+                    }
                 }
             }
             for (auto& c : diff_fields(before->state, now->state, s.blur)) {
