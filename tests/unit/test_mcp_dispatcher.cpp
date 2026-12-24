@@ -9,6 +9,8 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <optional>
+#include <set>
 #include <stdexcept>
 
 #include "include/audit_log.h"
@@ -1886,7 +1888,8 @@ TEST_CASE("Dispatcher: auto_attach re-attaches a default from gui_session_attach
         CHECK_FALSE(desk.attached_again);
         CHECK(d->sticky_connection() == 0);
     }
-    // no or several open sessions: SESSION_TARGET_CHANGED, nothing attached
+    // no or several open sessions (#171): the ended target is forgotten and the startup decides (here: switched
+    // off), never SESSION_TARGET_CHANGED on every later call; nothing attached
     for (std::size_t n : {std::size_t(0), std::size_t(2)}) {
         INFO(n);
         Fixture f;
@@ -1896,8 +1899,10 @@ TEST_CASE("Dispatcher: auto_attach re-attaches a default from gui_session_attach
         start(f, desk, d);
         auto r = d->call_tool("gui_screen_read", json::object(), ctx_with_id());
         REQUIRE(r.is_error);
-        CHECK(text_of(r).find("SESSION_TARGET_CHANGED") != std::string::npos);
+        INFO(text_of(r));
+        CHECK(text_of(r).find("SESSION_TARGET_CHANGED") == std::string::npos);
         CHECK_FALSE(desk.attached_again);
+        CHECK_FALSE(d->sticky_connection());
     }
     {   // the saved connection now names ANOTHER live session (a different window, same user): refused, no re-attach
         Fixture f;
@@ -1922,6 +1927,248 @@ TEST_CASE("Dispatcher: auto_attach re-attaches a default from gui_session_attach
         CHECK(text_of(r).rfind("ERROR INVALID_CONNECTION", 0) == 0);
         CHECK(f.calls.size() == 1);
         CHECK_FALSE(desk.attached_again);
+    }
+}
+
+namespace {
+// #171: SAP GUI where sessions end and automatic startup opens new ones. Connection 0 is the attached session; a launch
+// opens connection 7 logged on as `launched_as`.
+struct EndingDesk {
+    std::vector<json> open;
+    std::map<int, fairyfly::audit::SapFacts> live;
+    json launched_as = kBigfox;
+    int launches = 0, attaches = 0;
+    bool launch_fails = false;
+    std::set<int> files{0};  // saved connection files
+    static fairyfly::audit::SapFacts facts_of(const json& who, int id) {
+        fairyfly::audit::SapFacts f{who.value("system", ""), who.value("client", ""), who.value("user", ""), "SMEN"};
+        f.connection_id = id;
+        f.session_identity = "/app/con[" + std::to_string(id) + "]/ses[0]|k" + std::to_string(id);
+        return f;
+    }
+    Result operator()(const Argv& argv) {
+        const std::string command = fairyfly::command_table::command_of_argv(argv);
+        if (command == "session list") return list_sessions(open);
+        if (command == "session attach") {
+            ++attaches;
+            if (argv.back() == "/app/con[0]/ses[0]") return Result::ok({{"connection_file_id", 0}});
+            files.insert(1);
+            live[1] = facts_of(open.empty() ? kBigfox : open[0], 1);
+            return Result::ok({{"connection_file_id", 1}});
+        }
+        if (command == "session launch") {
+            ++launches;
+            if (launch_fails) return err("SAP_LOGON_FAILED", "SAP Logon could not open the entry");
+            open.push_back(launched_as);
+            files.insert(7);
+            live[7] = facts_of(launched_as, 7);
+            return Result::ok({{"connection_file_id", 7}});
+        }
+        if (command == "connection list") {
+            json list = json::array();
+            int removed = 0;
+            for (auto it = files.begin(); it != files.end();) {
+                if (has_pair(argv, "--cleanup", "true") || std::find(argv.begin(), argv.end(), "--cleanup") != argv.end()) {
+                    if (!live.count(*it)) { it = files.erase(it); ++removed; continue; }
+                }
+                list.push_back({{"id", *it}});
+                ++it;
+            }
+            return Result::ok({{"connections", list}, {"cleaned_up", removed}});
+        }
+        for (int id : {1, 7})
+            if (has_pair(argv, "--connection", std::to_string(id)) && live.count(id)) return Result::ok({{"elements", json::array()}});
+        return stale_connection(0, kBigfox);
+    }
+};
+
+CallContext link_ctx(int id = 1) {
+    CallContext ctx = ctx_with_id(id);
+    ctx.link_request = true;
+    ctx.sap_startup_granted = true;
+    ctx.cancelled = [] { return false; };
+    return ctx;
+}
+
+// attach connection 0 (BFX/100/LEE) explicitly, then its SAP session ends; `startup`: automatic startup allowed,
+// nullopt: no startup installed at all (a plain stdio server)
+void attach_then_end(Fixture& f, EndingDesk& desk, CommandDispatcher& d, std::optional<bool> startup, int* starts = nullptr) {
+    if (startup)
+        d.set_session_startup([on = *startup] { return fairyfly::startup::Policy{on, false, false, "Bigfox"}; },
+            [starts](const fairyfly::startup::Policy&, const std::function<bool()>&) { if (starts) ++*starts; return Result::ok(); });
+    f.handler = [&desk](const Argv& argv) { return desk(argv); };
+    desk.live[0] = EndingDesk::facts_of(kBigfox, 0);
+    d.set_sap_facts_provider([&desk](std::optional<int> c) -> std::optional<fairyfly::audit::SapFacts> {
+        const auto it = desk.live.find(c.value_or(-1));
+        return it == desk.live.end() ? std::optional<fairyfly::audit::SapFacts>(fairyfly::audit::SapFacts{})
+                                     : std::optional<fairyfly::audit::SapFacts>(it->second);
+    });
+    REQUIRE_FALSE(d.call_tool("gui_session_attach", json{{"session_id", "/app/con[0]/ses[0]"}}, link_ctx()).is_error);
+    REQUIRE(d.sticky_connection() == 0);
+    desk.live.erase(0);  // the SAP session ends
+    desk.open.clear();
+    desk.attaches = 0;
+    f.calls.clear();
+    f.records.clear();
+}
+}  // namespace
+
+TEST_CASE("Dispatcher: an ended SAP session never blocks a new one (#171)", "[mcp][dispatcher][startup][reattach]") {
+    Policy auto_attach;
+    auto_attach.auto_attach = true;
+
+    SECTION("gone, no session open, startup allowed: forgotten, a new session is prepared in the same call") {
+        Fixture f;
+        EndingDesk desk;
+        auto d = f.make(auto_attach);
+        attach_then_end(f, desk, d, true);
+        auto r = d.call_tool("gui_transaction_start", json{{"tcode", "VA03"}}, link_ctx(2));
+        INFO(text_of(r));
+        CHECK(text_of(r).find("SESSION_TARGET_CHANGED") == std::string::npos);
+        CHECK(desk.launches == 1);
+        CHECK(d.sticky_connection() == 7);
+        // the next call uses the new session without another startup
+        f.calls.clear();
+        auto again = d.call_tool("gui_screen_read", json::object(), link_ctx(3));
+        INFO(text_of(again));
+        CHECK_FALSE(again.is_error);
+        CHECK(desk.launches == 1);
+    }
+    SECTION("the new session belongs to another SAP user: refused once, never again for the ended target") {
+        Fixture f;
+        EndingDesk desk;
+        desk.launched_as = {{"system", "BFX"}, {"client", "100"}, {"user", "SAM"}};
+        auto d = f.make(auto_attach);
+        attach_then_end(f, desk, d, true);
+        auto r = d.call_tool("gui_screen_read", json::object(), link_ctx(2));
+        REQUIRE(r.is_error);
+        CHECK(text_of(r).find("SESSION_TARGET_CHANGED") != std::string::npos);
+        CHECK(d.sticky_connection() != 0);  // the ended target is gone for good
+    }
+    SECTION("gone, no session open, startup switched off: forgotten, SAP_AUTOSTART_DISABLED") {
+        Fixture f;
+        EndingDesk desk;
+        auto d = f.make(auto_attach);
+        attach_then_end(f, desk, d, false);
+        auto r = d.call_tool("gui_screen_read", json::object(), link_ctx(2));
+        REQUIRE(r.is_error);
+        CHECK(text_of(r).find("SAP_AUTOSTART_DISABLED") != std::string::npos);
+        CHECK(desk.launches == 0);
+        CHECK_FALSE(d.sticky_connection());
+    }
+    SECTION("gone, exactly one matching session open: re-attached as before, no startup") {
+        Fixture f;
+        EndingDesk desk;
+        auto d = f.make(auto_attach);
+        attach_then_end(f, desk, d, true);
+        desk.open = {kBigfox};
+        auto r = d.call_tool("gui_screen_read", json::object(), link_ctx(2));
+        INFO(text_of(r));
+        CHECK_FALSE(r.is_error);
+        CHECK(desk.attaches == 1);
+        CHECK(desk.launches == 0);
+        CHECK(d.sticky_connection() == 1);
+    }
+    SECTION("gone, several sessions open: forgotten, MULTIPLE_SESSIONS, nothing attached or launched") {
+        Fixture f;
+        EndingDesk desk;
+        auto d = f.make(auto_attach);
+        attach_then_end(f, desk, d, true);
+        desk.open = {kBigfox, kBigfox};
+        auto r = d.call_tool("gui_screen_read", json::object(), link_ctx(2));
+        REQUIRE(r.is_error);
+        CHECK(text_of(r).find("MULTIPLE_SESSIONS") != std::string::npos);
+        CHECK(desk.attaches == 0);
+        CHECK(desk.launches == 0);
+        CHECK_FALSE(d.sticky_connection());
+    }
+    SECTION("replaced by another live session: SESSION_TARGET_CHANGED as before") {
+        Fixture f;
+        EndingDesk desk;
+        auto d = f.make(auto_attach);
+        attach_then_end(f, desk, d, true);
+        desk.live[0] = EndingDesk::facts_of(kBigfox, 0);
+        desk.live[0].session_identity = "/app/con[0]/ses[0]|k9";
+        auto r = d.call_tool("gui_screen_read", json::object(), link_ctx(2));
+        REQUIRE(r.is_error);
+        CHECK(text_of(r).find("SESSION_TARGET_CHANGED") != std::string::npos);
+        CHECK(desk.launches == 0);
+        CHECK(d.sticky_connection() == 0);
+    }
+    SECTION("an explicit connection is never replaced") {
+        Fixture f;
+        EndingDesk desk;
+        auto d = f.make(auto_attach);
+        attach_then_end(f, desk, d, true);
+        auto r = d.call_tool("gui_screen_read", json{{"connection", 0}}, link_ctx(2));
+        REQUIRE(r.is_error);
+        CHECK(text_of(r).rfind("ERROR INVALID_CONNECTION", 0) == 0);
+        CHECK(desk.launches == 0);
+        CHECK(desk.attaches == 0);
+    }
+    SECTION("without the explicit attach: a session from the startup that ended is prepared again") {
+        Fixture f;
+        EndingDesk desk;
+        desk.files.clear();
+        auto d = f.make(auto_attach);
+        d.set_session_startup([] { return fairyfly::startup::Policy{true, false, false, "Bigfox"}; },
+            [](const fairyfly::startup::Policy&, const std::function<bool()>&) { return Result::ok(); });
+        f.handler = [&desk](const Argv& argv) { return desk(argv); };
+        d.set_sap_facts_provider([&desk](std::optional<int> c) -> std::optional<fairyfly::audit::SapFacts> {
+            const auto it = desk.live.find(c.value_or(-1));
+            return it == desk.live.end() ? std::optional<fairyfly::audit::SapFacts>(fairyfly::audit::SapFacts{})
+                                         : std::optional<fairyfly::audit::SapFacts>(it->second);
+        });
+        REQUIRE_FALSE(d.call_tool("gui_screen_read", json::object(), link_ctx(1)).is_error);
+        REQUIRE(desk.launches == 1);
+        desk.live.erase(7);
+        desk.open.clear();
+        auto r = d.call_tool("gui_screen_read", json::object(), link_ctx(2));
+        INFO(text_of(r));
+        CHECK_FALSE(r.is_error);
+        CHECK(desk.launches == 2);
+    }
+    SECTION("gui_connection_list cleanup forgets a remembered target whose connection it removed") {
+        Fixture f;
+        EndingDesk desk;
+        auto d = f.make(auto_attach);
+        attach_then_end(f, desk, d, false);
+        auto listed = d.call_tool("gui_connection_list", json{{"cleanup", true}}, link_ctx(2));
+        INFO(text_of(listed));
+        REQUIRE_FALSE(listed.is_error);
+        CHECK_FALSE(d.sticky_connection());
+    }
+    SECTION("a failing startup is tried once per call, not in a loop") {
+        Fixture f;
+        EndingDesk desk;
+        desk.launch_fails = true;
+        auto d = f.make(auto_attach);
+        attach_then_end(f, desk, d, true);
+        auto r = d.call_tool("gui_screen_read", json::object(), link_ctx(2));
+        CHECK(r.is_error);
+        CHECK(desk.launches <= 1);
+    }
+    SECTION("no startup installed, no session open: SESSION_GONE with a hint, and forgotten") {
+        Fixture f;
+        EndingDesk desk;
+        auto d = f.make(auto_attach);
+        attach_then_end(f, desk, d, std::nullopt);
+        auto r = d.call_tool("gui_screen_read", json::object(), link_ctx(2));
+        REQUIRE(r.is_error);
+        INFO(text_of(r));
+        CHECK(text_of(r).rfind("ERROR SESSION_GONE", 0) == 0);
+        CHECK(text_of(r).find("hint:") != std::string::npos);
+        CHECK_FALSE(d.sticky_connection());
+        // one other SAP user's session open: still the protection, SESSION_TARGET_CHANGED, the target kept
+        Fixture g;
+        EndingDesk other;
+        auto e = g.make(auto_attach);
+        attach_then_end(g, other, e, std::nullopt);
+        other.open = {json{{"system", "QAS"}, {"client", "100"}, {"user", "LEE"}}};
+        auto x = e.call_tool("gui_screen_read", json::object(), link_ctx(2));
+        REQUIRE(x.is_error);
+        CHECK(text_of(x).find("SESSION_TARGET_CHANGED") != std::string::npos);
+        CHECK(e.sticky_connection() == 0);
     }
 }
 
