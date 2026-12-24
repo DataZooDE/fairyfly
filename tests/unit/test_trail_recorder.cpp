@@ -232,6 +232,15 @@ TEST_CASE("trail screen: step record v2 describes a screen by transaction, progr
     CHECK(screen_json(me22n()) == json{{"tcode", "ME22N"}, {"program", "SAPLMEGUI"}, {"dynpro", "0014"},
                                        {"title", "Standard PO 4500017 Created by Kessler"}, {"popup", false}});
     CHECK(screen_json(me22n_popup())["popup"] == true);
+    ScreenIdentity n = me22n();
+    n.dynpro = "14";  // SAP GUI's ScreenNumber is an integer
+    CHECK(screen_json(n)["dynpro"] == "0014");
+    n.dynpro = "9000";
+    CHECK(screen_json(n)["dynpro"] == "9000");
+    // a title cut inside a multi-byte character stays valid UTF-8
+    n.title = std::string(199, 'a') + "\xc3\xa4" "bc";  // "ä" across byte 200
+    CHECK_NOTHROW(screen_json(n).dump());
+    CHECK(screen_json(n)["title"].get<std::string>().size() == 199);
     // bounded: an absurd title is cut, so the record stays within the step's 4 KiB for screens
     ScreenIdentity big = me22n();
     big.title = std::string(5000, 'x');
