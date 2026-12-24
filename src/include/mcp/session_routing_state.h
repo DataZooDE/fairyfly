@@ -119,6 +119,13 @@ public:
         sticky_.erase(principal_key);
     }
 
+    /// Forgets every principal's implicit target whose saved connection is not in `existing` (a cleanup removed it).
+    void forget_sticky_not_in(const std::set<int>& existing) {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (auto it = sticky_.begin(); it != sticky_.end();)
+            it = existing.count(it->second.connection) ? std::next(it) : sticky_.erase(it);
+    }
+
     void revoke_principal(const std::string& principal_key) {
         std::lock_guard<std::mutex> lock(mu_);
         sticky_.erase(principal_key);

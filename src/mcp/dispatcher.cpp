@@ -1263,9 +1263,11 @@ void CommandDispatcher::remember_sticky_connection(ToolResult& shaped, const Res
 std::optional<int> CommandDispatcher::reattach_only_session_for(const ToolSpec& spec, const std::string& name,
                                                                 const Principal& principal, const std::string& recorded,
                                                                 const std::string& stale_id, std::string& reattach_note,
-                                                                bool& reattach_refused) {
-    const Result listed = invoke({"session", "list"});
+                                                                bool& reattach_refused, std::size_t* open_count,
+                                                                const Result* already_listed) {
+    const Result listed = already_listed ? *already_listed : invoke({"session", "list"});
     const json sessions = listed.status == Result::Status::Success ? open_sessions(listed) : json::array();
+    if (open_count) *open_count = sessions.size();
     if (sessions.size() != 1) {
         spdlog::info("{}: saved connection {} is stale and {} SAP GUI sessions are open; not re-attached",
                      name, stale_id, sessions.size());
@@ -1540,6 +1542,7 @@ struct CommandDispatcher::CallState {
     bool selection_input = false;
     std::string reattach_note;  ///< said in the result when a default connection was re-attached
     bool reattach_refused = false;
+    std::optional<Result> session_listing;  ///< `session list` already run by this call's admission (#171), reused
     std::unique_lock<std::shared_timed_mutex> control_probe_lock;
     std::string policy_state_key;
     std::string policy_fallback_key;
@@ -1589,8 +1592,13 @@ std::optional<ToolResult> CommandDispatcher::admit_live_session(const std::strin
     auth::InitialScreen& selection_initial = state.selection_initial;
     bool& reattach_refused = state.reattach_refused;
     const std::string reattach_again_hint = kReattachAgainHint;
+    std::optional<std::size_t> open_count;  // SAP GUI sessions open, as the re-attach found them
     const auto reattach_only_session = [&](const std::string& recorded, const std::string& stale_id) {
-        return reattach_only_session_for(*spec, name, principal, recorded, stale_id, state.reattach_note, reattach_refused);
+        std::size_t n = 0;
+        auto id = reattach_only_session_for(*spec, name, principal, recorded, stale_id, state.reattach_note, reattach_refused, &n,
+                                            state.session_listing ? &*state.session_listing : nullptr);
+        open_count = n;
+        return id;
     };
     const auto acquire_control_probe_gate = [&] { return acquire_probe_gate(state, ctx); };
     std::optional<std::string> current_system, current_tcode;
@@ -1640,6 +1648,17 @@ std::optional<ToolResult> CommandDispatcher::admit_live_session(const std::strin
         if (policy_.auto_attach && !ctx.http && policy_.owner_sap_identities.empty() && target_gone &&
             !sticky_target->sap_identity.empty() && name.rfind("gui_session_", 0) != 0)
             reattached = reattach_only_session(sticky_target->sap_identity, std::to_string(sticky_target->connection));
+        if (!reattached && target_gone && !reattach_refused && open_count && *open_count != 1) {
+            // #171: the session ENDED and nothing can take its place (no session, or several to choose from): it is
+            // forgotten, so the next call starts like a fresh fairyfly instead of failing until a restart
+            routing_state_->clear_sticky(principal_key(ctx.principal));
+            spdlog::info("{}: the SAP session of saved connection {} ended and {} SAP GUI sessions are open; forgotten",
+                         name, sticky_target->connection, *open_count);
+            return fail("SESSION_GONE", "the SAP session this conversation used has ended",
+                        *open_count == 0
+                            ? "Start SAP and log on at the PC (or allow automatic SAP startup in the fairyfly tray), then retry."
+                            : "Several SAP sessions are open: choose one with gui_session_attach, then retry.");
+        }
         if (!reattached)
             return fail("SESSION_TARGET_CHANGED", "the saved default connection now identifies another SAP session",
                         reattach_refused ? reattach_again_hint : "");
@@ -1926,6 +1945,25 @@ std::optional<ToolResult> CommandDispatcher::admit_call(const std::string& name,
                     (!live || !live->connection_id || live->connection_id == record.connection) &&
                     (!live || live->session_identity.empty() || live->session_identity == sticky_target->session_identity))
                     expected_identity = sticky_target->sap_identity;
+                // #171: the remembered session ENDED (no live facts for its connection) and no session, or several, are
+                // open: it can never come back. Forget it and prepare as a freshly started fairyfly would, still
+                // expecting the same SAP system, client and user. One open session keeps the re-attach
+                // (admit_live_session); a connection naming another live session keeps SESSION_TARGET_CHANGED.
+                if (expected_identity.empty() && sticky_target && !sticky_target->session_identity.empty() &&
+                    (!live || !live->any()) && policy_.auto_attach && !ctx.http && policy_.owner_sap_identities.empty()) {
+                    const Result listed = invoke({"session", "list"});
+                    state.session_listing = listed;  // the re-attach below reads the same listing
+                    std::optional<std::size_t> open;
+                    if (listed.status == Result::Status::Success) open = open_sessions(listed).size();
+                    else if (listed.error.is_object() && listed.error.value("code", "") == "SAP_LOGON_NOT_RUNNING") open = 0;
+                    if (open && *open != 1) {
+                        spdlog::info("{}: the SAP session of saved connection {} ended and {} SAP GUI sessions are open; "
+                                     "forgotten, preparing a session", name, *record.connection, *open);
+                        routing_state_->clear_sticky(principal_key(ctx.principal));
+                        expected_identity = sticky_target->sap_identity;
+                        record.connection.reset();
+                    }
+                }
             }
             // Other saved targets retain the existing identity-checked reattach path.
             if (!record.connection || !expected_identity.empty()) {
@@ -2201,6 +2239,17 @@ ToolResult CommandDispatcher::shape_call(const std::string& name, Result& result
     }
 
     if (tcode_left) mark_tcode_left(shaped);
+
+    // 7b. a cleanup removed saved connections: remembered targets on them are gone for good (#171)
+    if (result.status == Result::Status::Success && name == "gui_connection_list" && state.args.is_object() &&
+        state.args.value("cleanup", false) && result.data.is_object() && result.data.contains("connections") &&
+        result.data["connections"].is_array()) {
+        std::set<int> existing;
+        for (const auto& c : result.data["connections"])
+            if (c.is_object() && c.contains("id"))
+                if (auto id = int_from_json(c["id"])) existing.insert(*id);
+        routing_state_->forget_sticky_not_in(existing);
+    }
 
     // 8. sticky default connection
     if (result.status == Result::Status::Success && (name == "gui_session_attach" || name == "gui_session_launch") &&
