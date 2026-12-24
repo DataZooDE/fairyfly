@@ -252,7 +252,7 @@ private:
     std::optional<int> reattach_only_session_for(const ToolSpec& spec, const std::string& name, const Principal& principal,
                                                  const std::string& recorded, const std::string& stale_id,
                                                  std::string& reattach_note, bool& reattach_refused,
-                                                 std::size_t* open_count = nullptr);
+                                                 std::size_t* open_count = nullptr, const Result* listed = nullptr);
     std::optional<PolicyDecision> session_target_refusal(const std::string& name, const json& call_args,
                                                          const CallContext& ctx, const Principal& principal,
                                                          std::optional<int> connection, bool prelogin_close);

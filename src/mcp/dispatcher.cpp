@@ -1263,8 +1263,9 @@ void CommandDispatcher::remember_sticky_connection(ToolResult& shaped, const Res
 std::optional<int> CommandDispatcher::reattach_only_session_for(const ToolSpec& spec, const std::string& name,
                                                                 const Principal& principal, const std::string& recorded,
                                                                 const std::string& stale_id, std::string& reattach_note,
-                                                                bool& reattach_refused, std::size_t* open_count) {
-    const Result listed = invoke({"session", "list"});
+                                                                bool& reattach_refused, std::size_t* open_count,
+                                                                const Result* already_listed) {
+    const Result listed = already_listed ? *already_listed : invoke({"session", "list"});
     const json sessions = listed.status == Result::Status::Success ? open_sessions(listed) : json::array();
     if (open_count) *open_count = sessions.size();
     if (sessions.size() != 1) {
@@ -1541,6 +1542,7 @@ struct CommandDispatcher::CallState {
     bool selection_input = false;
     std::string reattach_note;  ///< said in the result when a default connection was re-attached
     bool reattach_refused = false;
+    std::optional<Result> session_listing;  ///< `session list` already run by this call's admission (#171), reused
     std::unique_lock<std::shared_timed_mutex> control_probe_lock;
     std::string policy_state_key;
     std::string policy_fallback_key;
@@ -1593,7 +1595,8 @@ std::optional<ToolResult> CommandDispatcher::admit_live_session(const std::strin
     std::optional<std::size_t> open_count;  // SAP GUI sessions open, as the re-attach found them
     const auto reattach_only_session = [&](const std::string& recorded, const std::string& stale_id) {
         std::size_t n = 0;
-        auto id = reattach_only_session_for(*spec, name, principal, recorded, stale_id, state.reattach_note, reattach_refused, &n);
+        auto id = reattach_only_session_for(*spec, name, principal, recorded, stale_id, state.reattach_note, reattach_refused, &n,
+                                            state.session_listing ? &*state.session_listing : nullptr);
         open_count = n;
         return id;
     };
@@ -1949,6 +1952,7 @@ std::optional<ToolResult> CommandDispatcher::admit_call(const std::string& name,
                 if (expected_identity.empty() && sticky_target && !sticky_target->session_identity.empty() &&
                     (!live || !live->any()) && policy_.auto_attach && !ctx.http && policy_.owner_sap_identities.empty()) {
                     const Result listed = invoke({"session", "list"});
+                    state.session_listing = listed;  // the re-attach below reads the same listing
                     std::optional<std::size_t> open;
                     if (listed.status == Result::Status::Success) open = open_sessions(listed).size();
                     else if (listed.error.is_object() && listed.error.value("code", "") == "SAP_LOGON_NOT_RUNNING") open = 0;
