@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- A session whose SAP connection is gone is reported as such. SAP GUI 8.00 shows its "A4H: auto logout (maximum
+  user idle time exceeded)" box without an owner window and names the system, not the host: fairyfly took it for an
+  unrelated dialog, so actions ran into the stale screen and `gui_transaction_start` answered
+  `TRANSACTION_NOT_STARTED`. Such a box (also "connection to partner broken" naming the system ID) now gives
+  `SAP_CONNECTION_BROKEN` with a `gui_session_restart` hint; a transaction start that changed nothing looks for it
+  again after the call (`error.replaces`), and `gui_session_list` marks the session (`connection_broken`,
+  `blocked_by`).
+- Audit trail: a fill records every field it entered, also a `fields` fill and one whose `then_key` moved SAP to the
+  next screen (it recorded no change, so the gateway's process map named the step by its technical field id). The
+  new value is then the one the successful call entered; masking is unchanged. Fill descriptions name the screen
+  the fields were on and the key pressed after them.
+
 ## 2026.12.23
 
 - Cloud link: with the strict read-only guard the link announces that this desktop judges popup answers itself

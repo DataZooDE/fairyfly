@@ -1871,6 +1871,10 @@ Result ComAutomationEngine::dump_object_tree(const std::string& id, const std::v
     return result;
 }
 
+namespace {
+std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, const ComGuiConnectionPtr& connection);
+} // namespace
+
 Result ComAutomationEngine::capture_screenshot(const cli::ScreenshotOptions& options) {
     if (!screenshot_handler_) {
         auto session = ensure_session();
@@ -1959,6 +1963,17 @@ nlohmann::json ComAutomationEngine::get_application_info() const
                         } catch (const std::exception&) {
                             sess_obj["active_window_title"] = nullptr;
                         }
+                        // "alive" is only what scripting says: a SAP GUI box can tell that the session's connection
+                        // is gone (auto logout, partner broken) or that an answer on the desktop blocks it
+                        try {
+                            if (auto blocked = blocking_dialog_error(session, connection)) {
+                                const std::string code = blocked->error.value("code", std::string());
+                                sess_obj["blocked_by"] = {{"code", code},
+                                                          {"dialog", blocked->error.value("dialog", json::object())
+                                                                         .value("title", std::string())}};
+                                if (code == "SAP_CONNECTION_BROKEN") sess_obj["connection_broken"] = true;
+                            }
+                        } catch (const std::exception&) {}
 
                         sessions_array.push_back(sess_obj);
                     } catch (const std::exception& e) {
@@ -1994,6 +2009,20 @@ nlohmann::json ComAutomationEngine::get_application_info() const
 }
 
 namespace {
+/// The first non-empty line of a dialog text, at most 200 bytes (never splitting a UTF-8 sequence).
+std::string first_line(const std::string& text) {
+    size_t start = text.find_first_not_of("\r\n \t");
+    if (start == std::string::npos) return {};
+    size_t end = text.find_first_of("\r\n", start);
+    std::string line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+    if (line.size() > 200) {
+        size_t cut = 200;
+        while (cut > 0 && (static_cast<unsigned char>(line[cut]) & 0xC0) == 0x80) --cut;
+        line = line.substr(0, cut) + "...";
+    }
+    return line;
+}
+
 /// Native SAP GUI dialogs that block this session: the error to return, or nullopt.
 std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, const ComGuiConnectionPtr& connection)
 {
@@ -2027,15 +2056,19 @@ std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, con
     std::string host;
     try { if (connection) host = connection_host_from_string(connection->get_connection_string()); }
     catch (const std::exception&) {}
-    const auto finding = classify_native_dialogs(dialogs, titles, host);
+    std::string system_id;
+    try { system_id = session->get_system_name(); } catch (const std::exception&) {}
+    const auto finding = classify_native_dialogs(dialogs, titles, host, system_id);
     if (finding.verdict == DialogVerdict::None) return std::nullopt;
     Result result;
     switch (finding.verdict) {
     case DialogVerdict::ConnectionBroken:
         result.set_error("SAP_CONNECTION_BROKEN",
-                         "SAP GUI lost the connection to the SAP system (its box '" + finding.title +
-                             "' is open). Scripting still shows the last screen; nothing would reach SAP.",
-                         json::array({"Close the box in SAP GUI on the desktop, then start the session again "
+                         "The SAP session is no longer connected to the SAP system (SAP GUI's box '" + finding.title +
+                             "' is open: " + first_line(finding.text) +
+                             "). Scripting still shows the last screen; nothing would reach SAP.",
+                         json::array({"Over MCP: gui_session_restart starts SAP GUI and the session again",
+                                      "Or close the box in SAP GUI on the desktop, then start the session again "
                                       "(fairyfly session launch <connection> --login)"}));
         break;
     case DialogVerdict::SecurityPrompt:

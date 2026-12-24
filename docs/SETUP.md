@@ -219,7 +219,7 @@ port unless you start the HTTP server.
 | A popup "A script is trying to attach to the GUI" appears | Disable the notifications in SAP GUI's scripting options ([step 2](#in-sap-gui-each-windows-machine)). |
 | `LOGON_NOT_COMPLETED` with `multiple_logon_dialog` | The user is already logged on. Use `--multiple-logon keep` or `terminate`. |
 | `READ_ONLY_REFUSED` | The read-only guard blocked a state-changing action. This is expected unless you meant to allow writes. |
-| `SAP_CONNECTION_BROKEN` | SAP GUI shows its "Connection to partner ... broken" box: the session lost the SAP system and scripting only repeats the last screen. Close the box on the desktop and start the session again. |
+| `SAP_CONNECTION_BROKEN` | SAP GUI shows its "Connection to partner ... broken" or "auto logout" box: the session lost the SAP system and scripting only repeats the last screen. Close the box on the desktop and start the session again (over MCP: `gui_session_restart`). |
 | `SAP_GUI_DIALOG_BLOCKING` | A native SAP GUI dialog waits for an answer on the desktop. Answer or close it, then retry. |
 | `POPUP_OPEN` | The action targets a window below an open modal popup; SAP would ignore it. Answer or close the popup, or address its own elements (`@active/...`). |
 | `POPUP_STATE_UNKNOWN` | Under `--read-only`, SAP GUI could not say which window is active; the action is refused. Read the screen and try again. |
