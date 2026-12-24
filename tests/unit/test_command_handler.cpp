@@ -624,6 +624,55 @@ TEST_CASE("command handler: transaction start and popup close check only for blo
     CHECK(rig.engine->count("execute_transaction SU01") == 1);   // only the first call ran
 }
 
+TEST_CASE("command handler: a transaction that did not start because the connection went during the call says so",
+          "[handler][popup]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    fairyfly::test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    Result not_started = Result::fail("TRANSACTION_NOT_STARTED", "Requested transaction did not become active");
+    not_started.error["screen_changed"] = false;
+    not_started.error["session_busy"] = false;
+    rig.engine->next = not_started;
+    // SAP GUI shows its box only when the call tries to reach the server
+    Result broken = Result::fail("SAP_CONNECTION_BROKEN", "The SAP session is no longer connected to the SAP system");
+    broken.error["dialog"] = {{"title", "SAP GUI for Windows 800"}, {"text", "A4H: auto logout"}};
+
+    SECTION("the box appeared during the call: the precise error, naming what it replaces") {
+        rig.engine->on_call = [&](const std::string& call) {
+            if (call.rfind("execute_transaction", 0) == 0) scripting.preconditions = broken;
+        };
+        const Result r = rig.handler->handle_transaction("SE16", 0);
+        CHECK(code_of(r) == "SAP_CONNECTION_BROKEN");
+        CHECK(r.error.value("replaces", std::string()) == "TRANSACTION_NOT_STARTED");
+        CHECK(r.error["dialog"]["title"] == "SAP GUI for Windows 800");
+        CHECK(scripting.precondition_checks == std::vector<std::string>{" dialogs", " dialogs"});
+    }
+    SECTION("no box: the original error stands") {
+        const Result r = rig.handler->handle_transaction("SE16", 0);
+        CHECK(code_of(r) == "TRANSACTION_NOT_STARTED");
+        CHECK(scripting.precondition_checks.size() == 2);
+    }
+    SECTION("a screen that changed, or another error, is not checked again") {
+        not_started.error["screen_changed"] = true;
+        rig.engine->next = not_started;
+        CHECK(code_of(rig.handler->handle_transaction("SE16", 0)) == "TRANSACTION_NOT_STARTED");
+        rig.engine->next = Result::fail("TRANSACTION_FAILED", "Transaction SE16 does not exist");
+        CHECK(code_of(rig.handler->handle_transaction("SE16", 0)) == "TRANSACTION_FAILED");
+        rig.engine->next = Result::ok(json::object());
+        CHECK(rig.handler->handle_transaction("SE16", 0).status == Result::Status::Success);
+        CHECK(scripting.precondition_checks.size() == 3);   // only the checks before each call
+    }
+    SECTION("only a broken connection replaces it; another dialog is reported next to it") {
+        rig.engine->on_call = [&](const std::string&) {
+            scripting.preconditions = Result::fail("SAP_GUI_DIALOG_BLOCKING", "A SAP GUI dialog waits");
+        };
+        const Result r = rig.handler->handle_transaction("SE16", 0);
+        CHECK(code_of(r) == "TRANSACTION_NOT_STARTED");
+        CHECK(r.error.value("blocked_by", std::string()) == "SAP_GUI_DIALOG_BLOCKING");
+    }
+}
+
 TEST_CASE("command handler: listing a menu never asks for the action checks", "[handler][popup]") {
     Rig rig;
     rig.engine->live_sessions[kSession] = true;

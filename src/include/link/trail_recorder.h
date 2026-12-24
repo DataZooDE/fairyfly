@@ -203,7 +203,8 @@ private:
         ScreenIdentity identity;
         ScreenState state;
         std::string raw_png;
-        std::optional<std::string> target_value;  ///< gui_element_fill: the target's value
+        /// gui_element_fill: each target's value (fill_targets order); nullopt when it is not on the screen
+        std::vector<std::optional<std::string>> target_values;
     };
     std::optional<Snapshot> snapshot(const ffy::link::StepRequest& s, bool shot);
     /// Only the screen identity (a step without screenshots or changes); unknown when the main thread is busy.
@@ -215,10 +216,10 @@ private:
     std::set<std::string> change_tools_;
     struct Pending {
         ScreenIdentity identity;
-        bool snapshot = false;  ///< state, shot and target_value were read (not only the identity)
+        bool snapshot = false;  ///< state, shot and target_values were read (not only the identity)
         ScreenState state;
         std::optional<Shot> shot;
-        std::optional<std::string> target_value;
+        std::vector<std::optional<std::string>> target_values;
     };
     std::map<std::string, Pending> pending_;  ///< request id -> the "before" of a step whose after() is still to come
 };
@@ -227,12 +228,17 @@ private:
 /// shows); other ids unchanged.
 std::string relative_id(const std::string& id);
 
-/// The element a gui_element_fill call targets (args element | id | element_id), and its grid cell.
+/// An element a gui_element_fill call targets (args element | id | element_id), its grid cell, and what the call
+/// enters: the value, "" for clear, nullopt for a checkbox or when the call does not say.
 struct FillTarget {
     std::string element;
     std::optional<int> row;
     std::string column;
+    std::optional<std::string> value;
 };
+/// The single target of a one-field fill (args element | id | element_id).
 std::optional<FillTarget> fill_target(const nlohmann::json& args);
+/// Every target: the one-field fill's, or each entry of `fields` (entries that break the fill rules are left out).
+std::vector<FillTarget> fill_targets(const nlohmann::json& args);
 
 }  // namespace fairyfly::link::trail

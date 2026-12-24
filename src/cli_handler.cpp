@@ -1296,6 +1296,23 @@ Result CommandHandler::handle_transaction(const std::string& tcode, std::optiona
 
     auto result = engine_->execute_transaction(tcode);
 
+    // Nothing happened: SAP GUI may show only now, when the call tried to reach the server, that the session's
+    // connection is gone (its box "auto logout", "connection to partner broken"). Say that instead.
+    if (result.status != Result::Status::Success && result.error.is_object() &&
+        result.error.value("code", std::string()) == "TRANSACTION_NOT_STARTED" &&
+        result.error.value("screen_changed", true) == false) {
+        if (auto blocked = action_preconditions("", false)) {
+            const std::string code = blocked->error.value("code", std::string());
+            if (code == "SAP_CONNECTION_BROKEN") {
+                blocked->error["replaces"] = "TRANSACTION_NOT_STARTED";
+                blocked->error["tcode"] = tcode;
+                blocked->duration = result.duration;
+                return *blocked;
+            }
+            if (!code.empty()) result.error["blocked_by"] = code;
+        }
+    }
+
     if (result.status == Result::Status::Success) {
         result.data["transaction"] = tcode;
         result.data["connection_id"] = conn_result.value.id;

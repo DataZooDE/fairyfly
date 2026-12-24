@@ -116,6 +116,59 @@ TEST_CASE("dialogs this session does not own block it only when they concern it"
               .verdict == DialogVerdict::SecurityPrompt);
 }
 
+TEST_CASE("SAP's auto logout box ends the connection too", "[gui_rules][dialogs]") {
+    CHECK(is_connection_broken_text("A4H: auto logout (maximum user idle time exceeded)\nReconnect to system if required", ""));
+    CHECK(is_connection_broken_text("A4H: Automatische Abmeldung (maximale Benutzer-Leerlaufzeit überschritten)", ""));
+    CHECK_FALSE(is_connection_broken_text("Log off from the system?", ""));
+}
+
+TEST_CASE("an unowned SAP GUI box that names the session's system concerns it", "[gui_rules][dialogs]") {
+    // seen live: SAP GUI 8.00 shows the box without an owner window and names the system ID, not the host
+    const std::vector<std::string> own = {"SAP Demo Company: Pumpenwerk Neckar AG (simulated data)"};
+    const auto idle = dialog("SAP GUI for Windows 800",
+                             "A4H: auto logout (maximum user idle time exceeded)\nReconnect to system if required\n"
+                             "Do you want to see the detailed error description?",
+                             1097, false);
+    SECTION("the box names the system: the connection is gone") {
+        const auto f = classify_native_dialogs({idle}, own, "bigfox", "A4H");
+        CHECK(f.verdict == DialogVerdict::ConnectionBroken);
+        CHECK(f.title == "SAP GUI for Windows 800");
+        CHECK(classify_native_dialogs({idle}, own, "bigfox", "a4h").verdict == DialogVerdict::ConnectionBroken);
+    }
+    SECTION("another system's box, or no system known: not this session's") {
+        CHECK(classify_native_dialogs({idle}, own, "bigfox", "PRD").verdict == DialogVerdict::None);
+        CHECK(classify_native_dialogs({idle}, own, "bigfox", "").verdict == DialogVerdict::None);
+        CHECK(classify_native_dialogs({idle}, own, "bigfox").verdict == DialogVerdict::None);
+    }
+    SECTION("the system ID counts only as the box's 'SID:' prefix, not anywhere in the text") {
+        auto elsewhere = dialog("SAP GUI for Windows", "Connection to partner broken (logon to A4H failed)", 100, false);
+        CHECK(classify_native_dialogs({elsewhere}, own, "bigfox", "A4H").verdict == DialogVerdict::None);
+        auto prefix_of_other = dialog("SAP GUI for Windows", "A4HX: auto logout (maximum user idle time exceeded)", 100, false);
+        CHECK(classify_native_dialogs({prefix_of_other}, own, "bigfox", "A4H").verdict == DialogVerdict::None);
+    }
+    SECTION("any SAP GUI system error box of the session's system ends it (seen live after an instance restart)") {
+        auto shutdown = dialog("SAP GUI for Windows 800",
+                               "A4H: application server shutdown\nApplication server shut down; try another application server\n"
+                               "Do you want to see the detailed error description?",
+                               1077, false);
+        CHECK(classify_native_dialogs({shutdown}, own, "bigfox", "A4H").verdict == DialogVerdict::ConnectionBroken);
+        auto german = dialog("SAP GUI für Windows 800",
+                             "A4H: Anwendungsserver heruntergefahren\nMöchten Sie die ausführliche Fehlerbeschreibung sehen?", 1077, false);
+        CHECK(classify_native_dialogs({german}, own, "bigfox", "A4H").verdict == DialogVerdict::ConnectionBroken);
+        // owned by the session's own window, the same box
+        auto owned = shutdown;
+        owned.owned_by_this_session = true;
+        CHECK(classify_native_dialogs({owned}, own, "bigfox", "A4H").verdict == DialogVerdict::ConnectionBroken);
+        // another system's error box is not this session's
+        CHECK(classify_native_dialogs({shutdown}, own, "bigfox", "PRD").verdict == DialogVerdict::None);
+    }
+    SECTION("a box of another session's window stays that session's") {
+        auto other = idle;
+        other.owned_by_other_session = true;
+        CHECK(classify_native_dialogs({other}, own, "bigfox", "A4H").verdict == DialogVerdict::None);
+    }
+}
+
 TEST_CASE("target window of an element id or window argument", "[gui_rules][popup]") {
     CHECK(target_window_index("wnd[0]/usr/btnX") == 0);
     CHECK(target_window_index("/app/con[0]/ses[1]/wnd[2]/usr/btnX") == 2);
