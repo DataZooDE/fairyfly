@@ -62,7 +62,7 @@ struct GuardScene {
         session->dispatches[L"ActiveWindow"] = window;
         session->dispatches[L"Info"] = info;
         info->strings[L"Language"] = L"EN";
-        info->strings[L"SystemName"] = L"A4H";
+        info->strings[L"SystemName"] = L"Q9Z";  // no real system: a real SAP GUI box on the test PC ("A4H: ...") never counts
         info->strings[L"Client"] = L"001";
         info->strings[L"Program"] = L"SAPLSETB";
         info->ints[L"ScreenNumber"] = 230;
