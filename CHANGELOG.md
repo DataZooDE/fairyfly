@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.25
 
 - Crew review of 2026.12.24's dead-connection and audit-trail changes:
   - With several connections to the same SAP system open (two clients, two logons), SAP GUI's unowned box that names
