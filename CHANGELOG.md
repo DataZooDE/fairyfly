@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.25.1
 
 - SAP GUI's box for an ABAP session the administrator closed ("A4H: SAP system message: ABAP session was closed by the
   system administrator", seen live after SM04 "Log Off User") counts as a broken connection (`SAP_CONNECTION_BROKEN`);
