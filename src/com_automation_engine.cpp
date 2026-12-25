@@ -2014,7 +2014,6 @@ nlohmann::json ComAutomationEngine::get_application_info() const
 
 namespace {
 
-/// Native SAP GUI dialogs that block this session: the error to return, or nullopt.
 /// Open connections whose session reports `system_id` (SAP GUI's box names only the system, not the connection).
 int connections_on_system(const ComGuiApplicationPtr& app, const std::string& system_id)
 {
@@ -2039,6 +2038,7 @@ int connections_on_system(const ComGuiApplicationPtr& app, const std::string& sy
     return n;
 }
 
+/// Native SAP GUI dialogs that block this session: the error to return, or nullopt.
 std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, const ComGuiConnectionPtr& connection,
                                             const ComGuiApplicationPtr& app,
                                             std::optional<system::SapGuiProbe>* shared_probe)
