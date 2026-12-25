@@ -80,6 +80,8 @@ bool is_connection_broken_text(const std::string& text, const std::string& host)
         "automatische abmeldung",
         "leerlaufzeit",
         "application server shut",    // "A4H: application server shutdown": the instance went down
+        "session was closed by the system administrator",   // "A4H: SAP system message: ABAP session was closed by
+                                                            // the system administrator" (SM04 log off, seen live)
     };
     for (const char* p : kPatterns)
         if (l.find(p) != std::string::npos) return true;
