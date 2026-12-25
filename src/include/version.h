@@ -3,6 +3,6 @@
 namespace fairyfly {
 
 /// Single source of the CLI version string (--version, response metadata, audit records).
-inline constexpr const char* FAIRYFLY_VERSION = "2026.12.24";
+inline constexpr const char* FAIRYFLY_VERSION = "2026.12.25";
 
 } // namespace fairyfly
