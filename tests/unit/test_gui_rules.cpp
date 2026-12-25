@@ -354,3 +354,33 @@ TEST_CASE("an unowned system box is the session's only when one connection to th
         CHECK(attribute_to_connection(blocking, 2).verdict == DialogVerdict::Blocking);
     }
 }
+
+// seen live 2026-12-25 (SM04 "Log Off User" on the session): SAP GUI's unowned box for an ended ABAP session has no
+// "detailed error description" trailer; the session's connection is gone all the same
+TEST_CASE("SAP GUI's box for an ABAP session closed by the administrator ends the connection", "[gui_rules][dialogs]") {
+    const std::vector<std::string> own = {"SAP Easy Access  -  User Menu for John Doe"};
+    const auto closed = dialog("SAP GUI for Windows 800",
+                               "A4H: SAP system message:\n ABAP session was closed by the system administrator "
+                               "(location vhcala4hci_A4H_00-W18)",
+                               1115, false);
+    const auto f = classify_native_dialogs({closed}, own, "bigfox", "A4H");
+    CHECK(f.verdict == DialogVerdict::ConnectionBroken);
+    CHECK(f.by_system_only);
+    CHECK(attribute_to_connection(f, 1).verdict == DialogVerdict::ConnectionBroken);
+    CHECK(attribute_to_connection(f, 2).verdict == DialogVerdict::None);   // two connections to A4H: which one is unknown
+    CHECK(classify_native_dialogs({closed}, own, "bigfox", "PRD").verdict == DialogVerdict::None);
+    // an ordinary system message (no session ended) is no broken connection
+    const auto note = dialog("SAP GUI for Windows 800", "A4H: SAP system message:\n System maintenance tonight at 22:00", 1115, false);
+    CHECK(classify_native_dialogs({note}, own, "bigfox", "A4H").verdict == DialogVerdict::None);
+}
+
+// the box's text in an error message: its first line, and the next one when the first only introduces it
+TEST_CASE("a dialog's headline: the first line, continued when it ends with a colon", "[gui_rules][dialogs]") {
+    CHECK(dialog_headline("A4H: auto logout (maximum user idle time exceeded)\nReconnect to system if required") ==
+          "A4H: auto logout (maximum user idle time exceeded)");
+    CHECK(dialog_headline("A4H: SAP system message:\n ABAP session was closed by the system administrator (location x)") ==
+          "A4H: SAP system message: ABAP session was closed by the system administrator (location x)");
+    CHECK(dialog_headline("\n\n  Document saved  ") == "Document saved");
+    CHECK(dialog_headline("") == "");
+    CHECK(dialog_headline(std::string(300, 'x')).size() == 203);   // 200 bytes and "..."
+}

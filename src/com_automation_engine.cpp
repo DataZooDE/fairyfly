@@ -2013,21 +2013,7 @@ nlohmann::json ComAutomationEngine::get_application_info() const
 }
 
 namespace {
-/// The first non-empty line of a dialog text, at most 200 bytes (never splitting a UTF-8 sequence).
-std::string first_line(const std::string& text) {
-    size_t start = text.find_first_not_of("\r\n \t");
-    if (start == std::string::npos) return {};
-    size_t end = text.find_first_of("\r\n", start);
-    std::string line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
-    if (line.size() > 200) {
-        size_t cut = 200;
-        while (cut > 0 && (static_cast<unsigned char>(line[cut]) & 0xC0) == 0x80) --cut;
-        line = line.substr(0, cut) + "...";
-    }
-    return line;
-}
 
-/// Native SAP GUI dialogs that block this session: the error to return, or nullopt.
 /// Open connections whose session reports `system_id` (SAP GUI's box names only the system, not the connection).
 int connections_on_system(const ComGuiApplicationPtr& app, const std::string& system_id)
 {
@@ -2052,6 +2038,7 @@ int connections_on_system(const ComGuiApplicationPtr& app, const std::string& sy
     return n;
 }
 
+/// Native SAP GUI dialogs that block this session: the error to return, or nullopt.
 std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, const ComGuiConnectionPtr& connection,
                                             const ComGuiApplicationPtr& app,
                                             std::optional<system::SapGuiProbe>* shared_probe)
@@ -2100,7 +2087,7 @@ std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, con
     case DialogVerdict::ConnectionBroken:
         result.set_error("SAP_CONNECTION_BROKEN",
                          "The SAP session is no longer connected to the SAP system (SAP GUI's box '" + finding.title +
-                             "' is open: " + first_line(finding.text) +
+                             "' is open: " + dialog_headline(finding.text) +
                              "). Scripting still shows the last screen; nothing would reach SAP.",
                          json::array({"Close the box in SAP GUI on the desktop, then log on again "
                                       "(fairyfly session launch <connection> --login)",

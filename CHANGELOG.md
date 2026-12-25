@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- SAP GUI's box for an ABAP session the administrator closed ("A4H: SAP system message: ABAP session was closed by the
+  system administrator", seen live after SM04 "Log Off User") counts as a broken connection (`SAP_CONNECTION_BROKEN`);
+  fairyfly ran into the stale screen before. The error quotes the box's second line when the first only introduces
+  it ("A4H: SAP system message: ABAP session was closed ...").
+
 ## 2026.12.25
 
 - Crew review of 2026.12.24's dead-connection and audit-trail changes:
