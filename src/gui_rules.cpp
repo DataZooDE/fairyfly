@@ -142,8 +142,28 @@ DialogFinding attribute_to_connection(DialogFinding finding, int connections_on_
     return finding;
 }
 
-std::string dialog_headline(const std::string& /*text*/) {
-    return {};   // red stub
+std::string dialog_headline(const std::string& text) {
+    const auto line_at = [&](size_t from, size_t& next) {
+        const size_t start = text.find_first_not_of("\r\n \t", from);
+        if (start == std::string::npos) { next = std::string::npos; return std::string(); }
+        const size_t end = text.find_first_of("\r\n", start);
+        next = end;
+        std::string line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\t')) line.pop_back();
+        return line;
+    };
+    size_t next = 0;
+    std::string line = line_at(0, next);
+    if (!line.empty() && line.back() == ':' && next != std::string::npos) {
+        const std::string more = line_at(next, next);
+        if (!more.empty()) line += " " + more;
+    }
+    if (line.size() > 200) {
+        size_t cut = 200;
+        while (cut > 0 && (static_cast<unsigned char>(line[cut]) & 0xC0) == 0x80) --cut;
+        line = line.substr(0, cut) + "...";
+    }
+    return line;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
