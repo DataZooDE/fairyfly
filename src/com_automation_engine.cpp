@@ -1872,7 +1872,9 @@ Result ComAutomationEngine::dump_object_tree(const std::string& id, const std::v
 }
 
 namespace {
-std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, const ComGuiConnectionPtr& connection);
+std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, const ComGuiConnectionPtr& connection,
+                                            const ComGuiApplicationPtr& app,
+                                            std::optional<system::SapGuiProbe>* shared_probe = nullptr);
 } // namespace
 
 Result ComAutomationEngine::capture_screenshot(const cli::ScreenshotOptions& options) {
@@ -1910,7 +1912,9 @@ nlohmann::json ComAutomationEngine::get_application_info() const
         info["total_connections"] = conn_count;
         
         json connections_array = json::array();
-        
+        // SAP GUI's native dialogs are the same for every session: probed once per listing, on first need
+        std::optional<system::SapGuiProbe> listing_probe;
+
         for (int c = 0; c < conn_count; ++c) {
             json conn_obj;
             conn_obj["index"] = c;
@@ -1966,7 +1970,7 @@ nlohmann::json ComAutomationEngine::get_application_info() const
                         // "alive" is only what scripting says: a SAP GUI box can tell that the session's connection
                         // is gone (auto logout, partner broken) or that an answer on the desktop blocks it
                         try {
-                            if (auto blocked = blocking_dialog_error(session, connection)) {
+                            if (auto blocked = blocking_dialog_error(session, connection, app_, &listing_probe)) {
                                 const std::string code = blocked->error.value("code", std::string());
                                 sess_obj["blocked_by"] = {{"code", code},
                                                           {"dialog", blocked->error.value("dialog", json::object())
@@ -2024,7 +2028,33 @@ std::string first_line(const std::string& text) {
 }
 
 /// Native SAP GUI dialogs that block this session: the error to return, or nullopt.
-std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, const ComGuiConnectionPtr& connection)
+/// Open connections whose session reports `system_id` (SAP GUI's box names only the system, not the connection).
+int connections_on_system(const ComGuiApplicationPtr& app, const std::string& system_id)
+{
+    if (!app || system_id.empty()) return 0;
+    const auto upper = [](std::string v) {
+        for (auto& ch : v) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        return v;
+    };
+    const std::string sid = upper(system_id);
+    int n = 0;
+    try {
+        const int count = app->get_connection_count();
+        for (int c = 0; c < count; ++c) {
+            try {
+                auto connection = app->get_connection(c);
+                if (!connection || connection->get_session_count() == 0) continue;
+                auto first = connection->get_session(0);
+                if (first && upper(first->get_system_name()) == sid) ++n;
+            } catch (const std::exception&) {}
+        }
+    } catch (const std::exception&) {}
+    return n;
+}
+
+std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, const ComGuiConnectionPtr& connection,
+                                            const ComGuiApplicationPtr& app,
+                                            std::optional<system::SapGuiProbe>* shared_probe)
 {
     std::vector<std::uintptr_t> handles;
     std::vector<std::string> titles;
@@ -2039,7 +2069,10 @@ std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, con
         try { titles.push_back(window->get_text()); } catch (const std::exception&) {}
     }
     if (handles.empty()) return std::nullopt;
-    const auto probe = system::probe_sap_gui(handles.front());
+    std::optional<system::SapGuiProbe> own_probe;
+    auto* probe_slot = shared_probe ? shared_probe : &own_probe;
+    if (!*probe_slot) *probe_slot = system::probe_sap_gui(handles.front());
+    const auto& probe = **probe_slot;
     if (probe.native_dialogs.empty()) return std::nullopt;
     std::vector<DialogFacts> dialogs;
     for (const auto& d : probe.native_dialogs) {
@@ -2058,7 +2091,9 @@ std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, con
     catch (const std::exception&) {}
     std::string system_id;
     try { system_id = session->get_system_name(); } catch (const std::exception&) {}
-    const auto finding = classify_native_dialogs(dialogs, titles, host, system_id);
+    auto finding = classify_native_dialogs(dialogs, titles, host, system_id);
+    // a box that names only the system: which connection, when several to that system are open, is unknown
+    if (finding.by_system_only) finding = attribute_to_connection(finding, connections_on_system(app, system_id));
     if (finding.verdict == DialogVerdict::None) return std::nullopt;
     Result result;
     switch (finding.verdict) {
@@ -2067,9 +2102,11 @@ std::optional<Result> blocking_dialog_error(const ComGuiSessionPtr& session, con
                          "The SAP session is no longer connected to the SAP system (SAP GUI's box '" + finding.title +
                              "' is open: " + first_line(finding.text) +
                              "). Scripting still shows the last screen; nothing would reach SAP.",
-                         json::array({"Over MCP: gui_session_restart starts SAP GUI and the session again",
-                                      "Or close the box in SAP GUI on the desktop, then start the session again "
-                                      "(fairyfly session launch <connection> --login)"}));
+                         json::array({"Close the box in SAP GUI on the desktop, then log on again "
+                                      "(fairyfly session launch <connection> --login)",
+                                      "Or, over MCP and only with the person's agreement: gui_session_restart ends every "
+                                      "SAP GUI window on this desktop (unsaved input there is lost) and logs on again; "
+                                      "it may be refused (startup off, read-only, another SAP Logon entry open)"}));
         break;
     case DialogVerdict::SecurityPrompt:
         result.set_error("SAP_GUI_SECURITY_PROMPT",
@@ -2104,7 +2141,7 @@ std::optional<Result> ComAutomationEngine::check_action_preconditions(const std:
 {
     if (!current_session_) return std::nullopt;
     try {
-        if (auto blocked = blocking_dialog_error(current_session_, current_connection_)) return blocked;
+        if (auto blocked = blocking_dialog_error(current_session_, current_connection_, app_)) return blocked;
         if (!popup_check) return std::nullopt;
         const int target_index = target_window_index(target);
         // read for every target: "" and @active follow the active window, so an unreadable one leaves the guard

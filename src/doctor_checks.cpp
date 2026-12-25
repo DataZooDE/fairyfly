@@ -7,6 +7,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <cctype>
 #include <vector>
 
 #ifdef _WIN32
@@ -204,6 +205,27 @@ Check judge_sessions(const nlohmann::json& info) {
         return {"active_sessions", "warn", "An older SAP connection still has backend scripting disabled",
                 fmt::format("{} connection(s), {} accessible session(s)", connections, sessions),
                 "Reconnect or close the disabled connection; accessible sessions can still be used."};
+    // the listing's own check of SAP GUI's boxes: a session whose connection is gone is no verified session
+    if (info.contains("connections") && info["connections"].is_array()) {
+        std::vector<std::string> broken;
+        for (const auto& c : info["connections"]) {
+            if (!c.is_object() || !c.contains("sessions") || !c["sessions"].is_array()) continue;
+            for (const auto& ses : c["sessions"]) {
+                if (!ses.is_object() || !ses.value("connection_broken", false)) continue;
+                std::string dialog;
+                if (ses.contains("blocked_by") && ses["blocked_by"].is_object()) dialog = ses["blocked_by"].value("dialog", std::string());
+                broken.push_back(ses.value("id", std::string("?")) + (dialog.empty() ? std::string() : " ('" + dialog + "')"));
+            }
+        }
+        if (!broken.empty()) {
+            std::string details;
+            for (const auto& b : broken) details += (details.empty() ? "" : ", ") + b;
+            Check c{"active_sessions", "warn", fmt::format("{} SAP session(s) no longer connected to the SAP system", broken.size()),
+                    details, "Close SAP GUI's box on the desktop and log on again (fairyfly session launch <connection> --login)"};
+            c.code = "SAP_CONNECTION_BROKEN";
+            return c;
+        }
+    }
     if (sessions == 0)
         return {"active_sessions", "warn", "SAP connections are open, but no sessions are accessible",
                 fmt::format("{} connection(s), zero accessible sessions", connections),
@@ -217,7 +239,18 @@ Check judge_sap_gui_dialogs(const std::vector<sap::DialogFacts>& dialogs) {
     // the desktop's view: every dialog counts, whichever session owns it
     auto desktop = dialogs;
     for (auto& d : desktop) d.owned_by_this_session = true;
-    const auto finding = sap::classify_native_dialogs(desktop, {}, "");
+    auto finding = sap::classify_native_dialogs(desktop, {}, "");
+    // SAP GUI's system error box ("A4H: <error> ... detailed error description?") of any system: each box with the
+    // system it names
+    for (size_t i = 0; finding.verdict != sap::DialogVerdict::ConnectionBroken && i < desktop.size(); ++i) {
+        const std::string& text = desktop[i].text;
+        const auto colon = text.find(':');
+        if (colon == std::string::npos || colon < 2 || colon > 8) continue;
+        const std::string sid = text.substr(0, colon);
+        if (!std::all_of(sid.begin(), sid.end(), [](unsigned char ch) { return std::isalnum(ch) != 0; })) continue;
+        const auto one = sap::classify_native_dialogs({desktop[i]}, {}, "", sid);
+        if (one.verdict == sap::DialogVerdict::ConnectionBroken) finding = one;
+    }
     if (finding.verdict == sap::DialogVerdict::ConnectionBroken) {
         Check c{"sap_gui_dialogs", "warn", "SAP GUI shows a broken connection: '" + finding.title + "'", finding.text,
                 "Close the box in SAP GUI and log on again; actions on that session are refused until then"};

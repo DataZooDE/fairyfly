@@ -1309,7 +1309,16 @@ Result CommandHandler::handle_transaction(const std::string& tcode, std::optiona
                 blocked->duration = result.duration;
                 return *blocked;
             }
-            if (!code.empty()) result.error["blocked_by"] = code;
+            if (!code.empty()) {
+                // the same shape as session list's blocked_by, and what the person can do about it
+                result.error["blocked_by"] = {{"code", code},
+                                              {"dialog", blocked->error.value("dialog", json::object()).value("title", std::string())}};
+                if (blocked->error.contains("suggestions") && blocked->error["suggestions"].is_array()) {
+                    if (!result.error.contains("suggestions") || !result.error["suggestions"].is_array())
+                        result.error["suggestions"] = json::array();
+                    for (const auto& hint : blocked->error["suggestions"]) result.error["suggestions"].push_back(hint);
+                }
+            }
         }
     }
 

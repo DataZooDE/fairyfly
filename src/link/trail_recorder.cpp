@@ -59,6 +59,7 @@ void set_geometry(Field& f, std::optional<int> x, std::optional<int> y, std::opt
 }
 
 std::string relative_id(const std::string& id) {
+    if (id.rfind("@main", 0) == 0) return "wnd[0]" + id.substr(5);   // @main/usr/... is the main window
     auto i = id.find("wnd[");
     return i == std::string::npos ? id : id.substr(i);
 }
@@ -328,7 +329,8 @@ std::string describe(const std::string& tool, const json& args, const ScreenStat
             for (const auto& t : fill_targets(args)) names.push_back(element_name(before, t.element));
             d = "Filled " + (names.empty() ? std::string("a field") : list_words(names)) + on_fields;
         }
-        const std::string key = str_arg(args, "then_key");
+        // the key only when it was pressed: a failed call may have stopped before it (a field refused, a popup)
+        const std::string key = failed ? std::string() : str_arg(args, "then_key");
         if (key == "enter") d += ", then pressed Enter";
         else if (key == "f8") d += ", then pressed F8";
     } else if (tool == "gui_element_click") {
@@ -431,6 +433,22 @@ std::vector<FillTarget> fill_targets(const json& args) {
     return out;
 }
 
+std::vector<FillTarget> step_fill_targets(const std::string& tool, const json& args) {
+    if (tool == "gui_element_fill") return fill_targets(args);
+    std::vector<FillTarget> out;
+    if (tool != "gui_batch" || !args.is_object() || !args.contains("items") || !args["items"].is_array()) return out;
+    for (const auto& item : args["items"]) {
+        if (!item.is_object() || item.value("tool", std::string()) != "gui_element_fill") continue;
+        if (item.contains("ref")) continue;   // its field is bound at run time: unknown here
+        if (!item.contains("arguments") || !item["arguments"].is_object()) continue;
+        for (auto& t : fill_targets(item["arguments"])) {
+            if (out.size() >= sap::kMaxFillFields) return out;
+            out.push_back(std::move(t));
+        }
+    }
+    return out;
+}
+
 TrailRecorder::TrailRecorder(RecorderOptions options) : o_(std::move(options)) {}
 
 void TrailRecorder::policy(const proto::TrailPolicy& p) {
@@ -497,8 +515,7 @@ std::optional<TrailRecorder::Snapshot> TrailRecorder::snapshot(const ffy::link::
     auto out = std::make_shared<Snapshot>();
     auto source = o_.source;
     const bool blur = s.blur;
-    std::vector<FillTarget> targets;
-    if (s.tool == "gui_element_fill") targets = fill_targets(s.args);
+    const std::vector<FillTarget> targets = step_fill_targets(s.tool, s.args);
     const bool ran = o_.run_on_main([out, source, blur, shot, targets] {
         try {
             out->state = source->state([shot, blur](const Field& f) { return shot && must_blur(f, blur); });
@@ -597,66 +614,99 @@ ffy::link::StepRecord TrailRecorder::after(const ffy::link::StepRequest& s, cons
             }
         }
         if (changes_sap(s.tool) && before && now) {
-            if (s.tool == "gui_element_fill") {
-                const auto targets = fill_targets(s.args);
-                for (size_t ti = 0; ti < targets.size() && ti < before->target_values.size(); ++ti) {
-                    if (rec.changes.size() >= proto::kStepMaxChanges) break;
-                    const FillTarget* t = &targets[ti];
-                    const std::optional<std::string>& was = before->target_values[ti];
-                    if (!was) continue;  // not on the screen before: its label and masking are unknown
-                    // "@active/..." names another field when the call closed or opened a window
-                    const bool moved = relative_id(t->element).rfind("@active", 0) == 0 &&
-                                       before->state.window_id != now->state.window_id;
-                    std::optional<std::string> is =
-                        !moved && ti < now->target_values.size() ? now->target_values[ti] : std::nullopt;
-                    // the field left with the screen (then_key, or SAP moved on): what the call entered, when it succeeded
-                    if (!is && !failed) is = t->value;
-                    if (!is) continue;
-                    // "@active/..." is the window that was active before the call; after it may be another one
-                    const auto resolve = [&](const ScreenState& st) {
-                        std::string id = relative_id(t->element);
-                        if (id.rfind("@active", 0) == 0 && !st.window_id.empty()) id = st.window_id + id.substr(7);
-                        return id;
-                    };
-                    const std::string id = resolve(before->state);
-                    const Field* f = find_field(&before->state, id);
-                    const Field* g = moved ? nullptr : find_field(&now->state, resolve(now->state));
-                    if (!f) f = g;
-                    Field target = f ? *f : Field{};
-                    if (!f) target.id = id;
-                    std::string field = target.id;
-                    std::string label = target.label.empty() && g ? g->label : target.label;
-                    Field cell;  // a grid cell: its column names the field
-                    if (t->row) {
-                        field += "[" + std::to_string(*t->row) + "," + t->column + "]";
-                        cell.id = field;
-                        cell.columns = {t->column};
-                        if (label.empty()) label = t->column;
-                    }
-                    const Field& subject = t->row ? cell : target;
-                    // masked when the field is sensitive on either screen (before or after the change)
-                    const bool pw = is_password(subject) || (!t->row && g && is_password(*g));
-                    const bool bank = is_bank(subject) || (!t->row && g && is_bank(*g));
-                    const bool mask = pw || (s.blur && bank);
-                    // SAP pads a field's value with blanks ("T000      "); the entered value has none
-                    const auto rtrim = [](std::string v) {
-                        while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
-                        return v;
-                    };
-                    if (rtrim(*was) != rtrim(*is) || pw) {
-                        bool dup = false;
-                        for (const auto& x : rec.changes) dup = dup || x.field == field;
-                        if (!dup)
-                            rec.changes.push_back({field, label, mask ? std::string(proto::kMasked) : *was,
-                                                   mask ? std::string(proto::kMasked) : *is});
-                    }
+            // one decision per step: SAP still shows the screen the call started on (read the fields from it), it moved
+            // on to another main screen (the values the call entered are what SAP took), or it is unknown (a popup on
+            // top that may still cancel, a screen not read completely): then nothing is claimed
+            enum class Move { Same, Left, Unknown };
+            const bool ids_known = before_screen.known && now->identity.known;
+            const bool same = ids_known ? before_screen.window_id == now->identity.window_id &&
+                                              before_screen.program == now->identity.program &&
+                                              before_screen.dynpro == now->identity.dynpro
+                                        : before->state.window_id == now->state.window_id &&
+                                              before->state.title == now->state.title &&
+                                              before->state.transaction == now->state.transaction;
+            const std::string window_after = ids_known ? now->identity.window_id : now->state.window_id;
+            const Move move = same ? Move::Same
+                              : (!now->state.complete || window_after != "wnd[0]") ? Move::Unknown
+                                                                                   : Move::Left;
+            // a batch that runs on after a failed item may not have entered every value
+            const bool may_claim = !failed && !(s.tool == "gui_batch" && s.args.is_object() && s.args.contains("stop_on_error") &&
+                                                s.args["stop_on_error"].is_boolean() && !s.args["stop_on_error"].get<bool>());
+            const auto targets = step_fill_targets(s.tool, s.args);
+            const auto rtrim = [](std::string v) {   // SAP pads a field's value with blanks ("T000      ")
+                while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
+                return v;
+            };
+            // "@active/..." is the window that was active before the call; after it may be another one
+            const auto resolve = [](const FillTarget& t, const ScreenState& st) {
+                std::string id = relative_id(t.element);
+                if (id.rfind("@active", 0) == 0 && !st.window_id.empty()) id = st.window_id + id.substr(7);
+                return id;
+            };
+            // a field filled twice: its value before the call and the last value entered
+            std::vector<std::string> order;
+            std::map<std::string, std::pair<size_t, size_t>> merged;   // key -> (first, last) target index
+            for (size_t ti = 0; ti < targets.size() && ti < before->target_values.size(); ++ti) {
+                const auto& t = targets[ti];
+                std::string key = resolve(t, before->state);
+                if (t.row) key += "[" + std::to_string(*t.row) + "," + t.column + "]";
+                auto [it, fresh] = merged.try_emplace(key, ti, ti);
+                if (fresh) order.push_back(key);
+                else it->second.second = ti;
+            }
+            std::set<std::string> compared;   // fields the target loop judged: diff_fields must not judge them again
+            for (const auto& key : order) {
+                if (rec.changes.size() >= proto::kStepMaxChanges) break;
+                const auto [first, last] = merged[key];
+                const FillTarget& t = targets[last];
+                const std::optional<std::string>& was = before->target_values[first];
+                if (!was) continue;  // not on the screen before: its label and masking are unknown
+                std::optional<std::string> is;
+                if (move == Move::Same) {
+                    if (last < now->target_values.size()) is = now->target_values[last];
+                } else if (move == Move::Left && may_claim) {
+                    is = t.value;
+                }
+                const std::string id = resolve(t, before->state);
+                const Field* f = find_field(&before->state, id);
+                const Field* g = move == Move::Same ? find_field(&now->state, resolve(t, now->state)) : nullptr;
+                if (!f) f = g;
+                Field target = f ? *f : Field{};
+                if (!f) target.id = id;
+                std::string field = target.id;
+                compared.insert(field);
+                if (!is) continue;
+                std::string label = target.label.empty() && g ? g->label : target.label;
+                Field cell;  // a grid cell: its column names the field
+                if (t.row) {
+                    field += "[" + std::to_string(*t.row) + "," + t.column + "]";
+                    cell.id = field;
+                    cell.columns = {t.column};
+                    if (label.empty()) label = t.column;
+                }
+                const Field& subject = t.row ? cell : target;
+                // masked when the field is sensitive on either screen (before or after the change)
+                const bool pw = is_password(subject) || (!t.row && g && is_password(*g));
+                const bool bank = is_bank(subject) || (!t.row && g && is_bank(*g));
+                const bool mask = pw || (s.blur && bank);
+                // a password is never read: a successful fill of one counts as a change
+                if (rtrim(*was) != rtrim(*is) || (pw && may_claim)) {
+                    bool dup = false;
+                    for (const auto& x : rec.changes) dup = dup || x.field == field;
+                    if (!dup)
+                        rec.changes.push_back({field, label, mask ? std::string(proto::kMasked) : *was,
+                                               mask ? std::string(proto::kMasked) : *is});
                 }
             }
-            for (auto& c : diff_fields(before->state, now->state, s.blur)) {
-                if (rec.changes.size() >= proto::kStepMaxChanges) break;
-                bool dup = false;
-                for (const auto& x : rec.changes) dup = dup || x.field == c.field;
-                if (!dup) rec.changes.push_back(std::move(c));
+            // fields compared by id: only on the same screen (another screen may reuse an id for another field)
+            if (move == Move::Same) {
+                for (auto& c : diff_fields(before->state, now->state, s.blur)) {
+                    if (rec.changes.size() >= proto::kStepMaxChanges) break;
+                    if (compared.count(c.field)) continue;
+                    bool dup = false;
+                    for (const auto& x : rec.changes) dup = dup || x.field == c.field;
+                    if (!dup) rec.changes.push_back(std::move(c));
+                }
             }
         }
     } catch (const std::exception& e) {

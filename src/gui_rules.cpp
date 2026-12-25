@@ -118,8 +118,11 @@ DialogFinding classify_native_dialogs(const std::vector<DialogFacts>& dialogs,
         // session's system: whatever the error, the session's connection is gone (auto logout, instance shutdown, ...)
         const bool system_error = names_system && (text.find("detailed error description") != std::string::npos ||
                                                    text.find("ausf\xC3\xBC" "hrliche fehlerbeschreibung") != std::string::npos);
-        if ((broken || system_error) && (d.owned_by_this_session || names_host || names_system))
-            return DialogFinding{DialogVerdict::ConnectionBroken, d.title, d.text};
+        if ((broken || system_error) && (d.owned_by_this_session || names_host || names_system)) {
+            DialogFinding f{DialogVerdict::ConnectionBroken, d.title, d.text};
+            f.by_system_only = !d.owned_by_this_session && !names_host;
+            return f;
+        }
         if (title == "sap gui security") {   // process-wide: no session owns it
             if (security.verdict == DialogVerdict::None)
                 security = DialogFinding{DialogVerdict::SecurityPrompt, d.title, d.text};
@@ -131,8 +134,10 @@ DialogFinding classify_native_dialogs(const std::vector<DialogFacts>& dialogs,
     return security.verdict != DialogVerdict::None ? security : blocking;
 }
 
-DialogFinding attribute_to_connection(DialogFinding finding, int /*connections_on_system*/) {
-    return finding;   // red stub
+DialogFinding attribute_to_connection(DialogFinding finding, int connections_on_system) {
+    if (finding.verdict == DialogVerdict::ConnectionBroken && finding.by_system_only && connections_on_system > 1)
+        return DialogFinding{};   // any of the connections to that system: it blocks none of them
+    return finding;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

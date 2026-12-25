@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- Crew review of 2026.12.24's dead-connection and audit-trail changes:
+  - With several connections to the same SAP system open (two clients, two logons), SAP GUI's unowned box that names
+    only the system ("A4H: auto logout ...") can belong to any of them: it no longer blocks, or marks broken, the
+    healthy ones. Owned boxes and boxes naming the host still count.
+  - `SAP_CONNECTION_BROKEN` suggests logging on again first; `gui_session_restart` ("Restart SAP GUI") says that it
+    closes every SAP GUI window on the desktop and is meant for a broken connection too, only with the person's
+    agreement. The session listing probes SAP GUI's dialogs once, not once per session.
+  - `transaction start` reports another blocking dialog as `blocked_by` {code, dialog} (it was a bare code) with its
+    hints. A `key send` that changed nothing looks for a late broken-connection box too (`error.key`).
+  - `doctor` warns about sessions whose connection is gone, and about SAP GUI's system error box of any system.
+    The endpoint owner's session listing keeps `connection_broken` and `blocked_by.code`.
+  - Audit trail: a fill claims only what SAP took. On the same screen the values are read from SAP (padding ignored);
+    after SAP moved to another main screen the entered values count, also when the next screen reuses a field id; a
+    popup on top or a screen not read completely claims nothing. A field filled twice records its last value; a
+    failed password fill claims no change; the key is named only when it was pressed; `@main/` ids are resolved.
+    Fills inside `gui_batch` are recorded too (not for a batch with `stop_on_error: false`).
+
 ## 2026.12.24
 
 - A session whose SAP connection is gone is reported as such. SAP GUI 8.00 shows its "A4H: auto logout (maximum

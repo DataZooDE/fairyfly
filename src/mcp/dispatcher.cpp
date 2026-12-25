@@ -718,6 +718,11 @@ std::optional<CommandDispatcher::CallRefusal> CommandDispatcher::filter_owner_se
             // Only return the ID that was resolved and metadata from that live resolution.
             if (!groups.count(target.connection_name)) groups[target.connection_name] = json::array();
             json visible_session = {{"id", query.session_id}};
+            // the session's own state from the listing (crew review of #174): the code only, never a dialog's text
+            if (session.value("connection_broken", false)) visible_session["connection_broken"] = true;
+            if (session.contains("blocked_by") && session["blocked_by"].is_object() && session["blocked_by"].contains("code") &&
+                session["blocked_by"]["code"].is_string())
+                visible_session["blocked_by"] = {{"code", session["blocked_by"]["code"]}};
             // Internal preparation needs authenticated readiness metadata. Use only
             // the just-verified target; keep ordinary client listings minimal.
             if (preparing_startup_) {

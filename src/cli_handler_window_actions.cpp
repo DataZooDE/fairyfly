@@ -53,6 +53,16 @@ Result CommandHandler::handle_send_key(const std::string& key, const std::string
 
     spdlog::info("Sending VKey {} to {} on connection {}", *vkey, target, conn_result.value.id);
     Result result = com_engine->send_key(*vkey, target);
+    // Nothing changed: the key may have been the first round trip after an auto logout, and SAP GUI shows its box only
+    // now (as for a transaction that did not start). Then the key never reached SAP.
+    if (result.status == Result::Status::Success && result.data.is_object() && result.data.value("screen_changed", true) == false) {
+        if (auto blocked = action_preconditions("", false);
+            blocked && blocked->error.value("code", std::string()) == "SAP_CONNECTION_BROKEN") {
+            blocked->error["key"] = key;
+            blocked->duration = result.duration;
+            return *blocked;
+        }
+    }
     if (result.status == Result::Status::Success) {
         result.data["key"] = key;
         result.data["connection_id"] = conn_result.value.id;
