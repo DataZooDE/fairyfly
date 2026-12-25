@@ -665,11 +665,46 @@ TEST_CASE("command handler: a transaction that did not start because the connect
     }
     SECTION("only a broken connection replaces it; another dialog is reported next to it") {
         rig.engine->on_call = [&](const std::string&) {
-            scripting.preconditions = Result::fail("SAP_GUI_DIALOG_BLOCKING", "A SAP GUI dialog waits");
+            Result blocking = Result::fail("SAP_GUI_DIALOG_BLOCKING", "A SAP GUI dialog waits",
+                                           json::array({"Answer or close the dialog on the desktop, then retry"}));
+            blocking.error["dialog"] = {{"title", "Information"}, {"text", "Please answer"}};
+            scripting.preconditions = blocking;
         };
         const Result r = rig.handler->handle_transaction("SE16", 0);
         CHECK(code_of(r) == "TRANSACTION_NOT_STARTED");
-        CHECK(r.error.value("blocked_by", std::string()) == "SAP_GUI_DIALOG_BLOCKING");
+        // the same shape as gui_session_list's blocked_by (crew review of #174, F12), and the blocker's hint
+        REQUIRE(r.error["blocked_by"].is_object());
+        CHECK(r.error["blocked_by"]["code"] == "SAP_GUI_DIALOG_BLOCKING");
+        CHECK(r.error["blocked_by"]["dialog"] == "Information");
+        CHECK(r.error["suggestions"].dump().find("Answer or close the dialog") != std::string::npos);
+    }
+}
+
+// crew review of #174 (F15): a key press is often the first round trip after an auto logout
+TEST_CASE("command handler: a key press that changed nothing because the connection went says so", "[handler][popup]") {
+    Rig rig;
+    rig.engine->live_sessions[kSession] = true;
+    fairyfly::test::FakeScripting scripting;
+    rig.engine->scripting_fake = &scripting;
+    Result unchanged = Result::ok({{"action", "send_key"}, {"screen_changed", false}});
+    scripting.next = unchanged;
+    Result broken = Result::fail("SAP_CONNECTION_BROKEN", "The SAP session is no longer connected to the SAP system");
+    broken.error["dialog"] = {{"title", "SAP GUI for Windows 800"}, {"text", "A4H: auto logout"}};
+    SECTION("the box appeared during the key press: the key never reached SAP") {
+        scripting.on_call = [&](const std::string& call) {
+            if (call.rfind("send_key", 0) == 0) scripting.preconditions = broken;
+        };
+        const Result r = rig.handler->handle_send_key("Enter", "", 0);
+        CHECK(code_of(r) == "SAP_CONNECTION_BROKEN");
+        CHECK(r.error.value("key", std::string()) == "Enter");
+    }
+    SECTION("no box, or a screen that changed: the key's result stands, checked once after an unchanged screen") {
+        CHECK(rig.handler->handle_send_key("Enter", "", 0).status == Result::Status::Success);
+        CHECK(scripting.precondition_checks.size() == 2);
+        scripting.next = Result::ok({{"action", "send_key"}, {"screen_changed", true}});
+        scripting.precondition_checks.clear();
+        CHECK(rig.handler->handle_send_key("Enter", "", 0).status == Result::Status::Success);
+        CHECK(scripting.precondition_checks.size() == 1);
     }
 }
 

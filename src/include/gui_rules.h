@@ -35,6 +35,7 @@ struct DialogFinding {
     DialogVerdict verdict = DialogVerdict::None;
     std::string title;
     std::string text;
+    bool by_system_only = false;   ///< ConnectionBroken only because an unowned box names the system ("A4H: ...")
 };
 
 /// The application server host of an SAP Logon connection string ("/H/sap01/S/3200" -> "sap01", also a message
@@ -56,6 +57,10 @@ bool is_connection_broken_text(const std::string& text, const std::string& host)
 DialogFinding classify_native_dialogs(const std::vector<DialogFacts>& dialogs,
                                       const std::vector<std::string>& session_window_titles,
                                       const std::string& connection_host, const std::string& system_id = "");
+
+/// A ConnectionBroken found only by the system ID names no connection: with several open connections to that system
+/// (clients 001 and 100, two logons) it may be any of them, so it blocks none (None). Other findings pass unchanged.
+DialogFinding attribute_to_connection(DialogFinding finding, int connections_on_system);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Modal popups

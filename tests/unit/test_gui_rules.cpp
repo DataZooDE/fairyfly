@@ -320,3 +320,37 @@ TEST_CASE("markdown names the screen under a popup and the buttons behind More",
     CHECK(plain.find("Popup over") == std::string::npos);
     CHECK(plain.find("behind More") == std::string::npos);
 }
+
+// crew review of #174 (F1): an unowned box that only names the system cannot tell which of several connections to that
+// system it belongs to; it must not block (or mark broken) a healthy connection next to the one that ended
+TEST_CASE("an unowned system box is the session's only when one connection to that system is open", "[gui_rules][dialogs]") {
+    const std::vector<std::string> own = {"SAP Easy Access"};
+    const auto idle = dialog("SAP GUI for Windows 800",
+                             "A4H: auto logout (maximum user idle time exceeded)\nDo you want to see the detailed error description?",
+                             1097, false);
+    const auto f = classify_native_dialogs({idle}, own, "bigfox", "A4H");
+    REQUIRE(f.verdict == DialogVerdict::ConnectionBroken);
+    CHECK(f.by_system_only);
+    SECTION("one connection to A4H: it is that one") {
+        CHECK(attribute_to_connection(f, 1).verdict == DialogVerdict::ConnectionBroken);
+    }
+    SECTION("two connections to A4H (clients 001 and 100): unknown which, so neither is blocked") {
+        CHECK(attribute_to_connection(f, 2).verdict == DialogVerdict::None);
+        CHECK(attribute_to_connection(f, 3).verdict == DialogVerdict::None);
+    }
+    SECTION("owned by the session's window, or naming its host: attributed whatever else is open") {
+        auto owned = idle;
+        owned.owned_by_this_session = true;
+        const auto fo = classify_native_dialogs({owned}, own, "bigfox", "A4H");
+        CHECK_FALSE(fo.by_system_only);
+        CHECK(attribute_to_connection(fo, 2).verdict == DialogVerdict::ConnectionBroken);
+        auto host = dialog("SAP GUI for Windows", "Connection to partner 'bigfox:3200' broken", 100, false);
+        const auto fh = classify_native_dialogs({host}, own, "bigfox", "A4H");
+        CHECK_FALSE(fh.by_system_only);
+        CHECK(attribute_to_connection(fh, 2).verdict == DialogVerdict::ConnectionBroken);
+    }
+    SECTION("other verdicts pass unchanged") {
+        DialogFinding blocking{DialogVerdict::Blocking, "Information", "x"};
+        CHECK(attribute_to_connection(blocking, 2).verdict == DialogVerdict::Blocking);
+    }
+}

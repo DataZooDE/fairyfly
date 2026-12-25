@@ -131,6 +131,10 @@ DialogFinding classify_native_dialogs(const std::vector<DialogFacts>& dialogs,
     return security.verdict != DialogVerdict::None ? security : blocking;
 }
 
+DialogFinding attribute_to_connection(DialogFinding finding, int /*connections_on_system*/) {
+    return finding;   // red stub
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Modal popups
 // ---------------------------------------------------------------------------------------------------------------
