@@ -142,6 +142,10 @@ DialogFinding attribute_to_connection(DialogFinding finding, int connections_on_
     return finding;
 }
 
+std::string dialog_headline(const std::string& /*text*/) {
+    return {};   // red stub
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Modal popups
 // ---------------------------------------------------------------------------------------------------------------

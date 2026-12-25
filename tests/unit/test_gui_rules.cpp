@@ -373,3 +373,14 @@ TEST_CASE("SAP GUI's box for an ABAP session closed by the administrator ends th
     const auto note = dialog("SAP GUI for Windows 800", "A4H: SAP system message:\n System maintenance tonight at 22:00", 1115, false);
     CHECK(classify_native_dialogs({note}, own, "bigfox", "A4H").verdict == DialogVerdict::None);
 }
+
+// the box's text in an error message: its first line, and the next one when the first only introduces it
+TEST_CASE("a dialog's headline: the first line, continued when it ends with a colon", "[gui_rules][dialogs]") {
+    CHECK(dialog_headline("A4H: auto logout (maximum user idle time exceeded)\nReconnect to system if required") ==
+          "A4H: auto logout (maximum user idle time exceeded)");
+    CHECK(dialog_headline("A4H: SAP system message:\n ABAP session was closed by the system administrator (location x)") ==
+          "A4H: SAP system message: ABAP session was closed by the system administrator (location x)");
+    CHECK(dialog_headline("\n\n  Document saved  ") == "Document saved");
+    CHECK(dialog_headline("") == "");
+    CHECK(dialog_headline(std::string(300, 'x')).size() == 203);   // 200 bytes and "..."
+}

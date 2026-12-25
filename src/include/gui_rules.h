@@ -62,6 +62,10 @@ DialogFinding classify_native_dialogs(const std::vector<DialogFacts>& dialogs,
 /// (clients 001 and 100, two logons) it may be any of them, so it blocks none (None). Other findings pass unchanged.
 DialogFinding attribute_to_connection(DialogFinding finding, int connections_on_system);
 
+/// A dialog's text for an error message: its first line, joined with the next one when the first ends with ':'
+/// ("A4H: SAP system message:"); at most 200 bytes (UTF-8 kept whole), then "...".
+std::string dialog_headline(const std::string& text);
+
 // ---------------------------------------------------------------------------------------------------------------
 // Modal popups
 // ---------------------------------------------------------------------------------------------------------------
