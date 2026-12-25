@@ -198,12 +198,13 @@ ToolSpec make_restart_spec() {
     ToolSpec spec;
     spec.def.name = "gui_session_restart";
     spec.family = command_table::find_by_tool(spec.def.name)->family;
-    spec.def.title = "Restart a hung SAP GUI";
+    spec.def.title = "Restart SAP GUI";
     spec.def.description = "Ends this desktop's SAP GUI (SAP Logon and its sessions) and prepares the local default SAP "
-        "session again (logon from Windows Credential Manager or SSO). Use it only when SAP GUI no longer reacts "
-        "(SAP_GUI_UNRESPONSIVE) and the person at the desktop is not working in SAP: unsaved input in every SAP GUI "
-        "session of this desktop is lost. Only with automatic SAP startup allowed on this desktop (and over the gateway "
-        "with its startup grant). Read the screen afterwards.";
+        "session again (logon from Windows Credential Manager or SSO). For SAP_GUI_UNRESPONSIVE (SAP GUI no longer "
+        "reacts) or SAP_CONNECTION_BROKEN (the session's connection is gone), and only when the person at the desktop "
+        "agrees: it closes every SAP GUI window on this desktop, and unsaved input in all of them is lost. Only with "
+        "automatic SAP startup allowed on this desktop (and over the gateway with its startup grant). Read the screen "
+        "afterwards.";
     spec.def.input_schema = catalog::make_schema({}, {});
     spec.def.annotations = json{{"title", spec.def.title}, {"readOnlyHint", false},
                                 {"destructiveHint", true}, {"idempotentHint", false}, {"openWorldHint", false}};

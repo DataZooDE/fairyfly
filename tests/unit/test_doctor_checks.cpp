@@ -135,4 +135,22 @@ TEST_CASE("doctor: SAP GUI's native dialogs", "[doctor][dialogs]") {
 
     // parked off-screen
     CHECK(judge_sap_gui_dialogs({dialog("SAP GUI", "Connection to partner broken", -32000)}).status == "pass");
+    // crew review of #174 (F8): SAP GUI's system error box of any system, whatever its error text
+    const Check sysbox = judge_sap_gui_dialogs({dialog("SAP GUI for Windows 800",
+                                                       "A4H: something unexpected\nDo you want to see the detailed error description?")});
+    CHECK(sysbox.status == "warn");
+    CHECK(sysbox.code == "SAP_CONNECTION_BROKEN");
+}
+
+TEST_CASE("doctor: a session the listing marks broken is no verified session", "[doctor]") {
+    json info = {{"total_connections", 1}, {"total_sessions", 1},
+                 {"connections", json::array({{{"description", "A4H"},
+                                               {"sessions", json::array({{{"id", "/app/con[0]/ses[0]"}, {"connection_broken", true},
+                                                                          {"blocked_by", {{"code", "SAP_CONNECTION_BROKEN"},
+                                                                                          {"dialog", "SAP GUI for Windows 800"}}}}})}}})}};
+    const Check c = judge_sessions(info);
+    CHECK(c.status == "warn");
+    CHECK(c.code == "SAP_CONNECTION_BROKEN");
+    CHECK(c.details.find("/app/con[0]/ses[0]") != std::string::npos);
+    CHECK(c.details.find("SAP GUI for Windows 800") != std::string::npos);
 }

@@ -409,6 +409,19 @@ TEST_CASE("MCP restart tool: listed in write mode, hidden from a read-only serve
     CHECK(read_only.ended == 0);
 }
 
+// crew review of #174 (F6): SAP_CONNECTION_BROKEN points to the restart, so the tool says it serves that case too, and
+// what it costs
+TEST_CASE("MCP restart tool: described for a hung SAP GUI and a broken connection, with its cost", "[mcp][hang][restart-tool]") {
+    RestartRig write(true);
+    const auto tools = write.dispatcher.list_tools();
+    const auto t = std::find_if(tools.begin(), tools.end(), [](const ToolDef& d) { return d.name == "gui_session_restart"; });
+    REQUIRE(t != tools.end());
+    CHECK(t->title == "Restart SAP GUI");
+    CHECK(t->description.find("SAP_GUI_UNRESPONSIVE") != std::string::npos);
+    CHECK(t->description.find("SAP_CONNECTION_BROKEN") != std::string::npos);
+    CHECK(t->description.find("every SAP GUI window") != std::string::npos);
+}
+
 TEST_CASE("MCP restart tool: with the startup checkbox it ends SAP GUI and prepares the default session", "[mcp][hang][restart-tool]") {
     RestartRig rig(true);
     const auto result = rig.dispatcher.call_tool("gui_session_restart", json::object(), Rig::ctx());

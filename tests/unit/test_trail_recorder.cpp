@@ -757,6 +757,109 @@ TEST_CASE("trail changes: a fields fill whose then_key moves SAP on records what
     }
 }
 
+// crew review of #174 (F2, F3, F4, F5, F9, F10, F14): the trail claims only what SAP took, and the last of it
+TEST_CASE("trail changes: a fill claims only values SAP took, the last one per field, also inside gui_batch", "[trail]") {
+    auto src = std::make_shared<FakeSource>();
+    auto rec = direct_recorder(src);
+    rec->set_change_tools({"gui_batch"});
+    const ScreenState first = src->screen;
+    ScreenState next;  // another screen after Enter
+    next.complete = true;
+    next.window_id = "wnd[0]";
+    next.title = "Display Vendor: Overview";
+    next.fields = {field("wnd[0]", "GuiMainWindow", Rect{100, 50, 400, 300}),
+                   field("wnd[0]/usr/txtLFA1-NAME1", "GuiTextField", {}, "Name", "Kessler")};
+    auto run = [&](const std::string& tool, json args, const ScreenState& after, bool failed,
+                   std::map<std::string, std::string> after_values = {}) {
+        auto s = step(tool, false, true, std::move(args));
+        src->screen = first;
+        const auto keep = src->values;
+        rec->before(s);
+        src->screen = after;
+        for (auto& [k, v] : after_values) src->values[k] = v;
+        auto r = rec->after(s, {{"isError", failed}});
+        src->values = keep;
+        return r;
+    };
+    const json menge150 = json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "150"}}});
+
+    SECTION("the next screen reuses the field's id: the value entered counts, not the next screen's") {
+        ScreenState reuse = next;
+        reuse.fields.push_back(field("wnd[0]/usr/txtEKPO-MENGE", "GuiTextField", {}, "Quantity", "999"));
+        auto r = run("gui_element_fill", {{"fields", menge150}, {"then_key", "enter"}}, reuse, false,
+                     {{"wnd[0]/usr/txtEKPO-MENGE", "999"}});
+        REQUIRE(r.changes.size() == 1);
+        CHECK(r.changes[0].old_value == "120");
+        CHECK(r.changes[0].new_value == "150");
+    }
+    SECTION("Enter opened a popup: the values may still be cancelled, nothing is claimed") {
+        ScreenState popup;
+        popup.complete = true;
+        popup.window_id = "wnd[1]";
+        popup.title = "Save changes?";
+        popup.fields = {field("wnd[1]", "GuiModalWindow", Rect{200, 100, 200, 100})};
+        auto r = run("gui_element_fill", {{"fields", menge150}, {"then_key", "enter"}}, popup, false);
+        CHECK(r.changes.empty());
+    }
+    SECTION("the screen after could not be read completely: nothing is claimed") {
+        ScreenState partial = next;
+        partial.complete = false;
+        auto r = run("gui_element_fill", {{"fields", menge150}, {"then_key", "enter"}}, partial, false);
+        CHECK(r.changes.empty());
+    }
+    SECTION("a field filled twice: the original value and the last one entered") {
+        auto r = run("gui_element_fill",
+                     {{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "150"}},
+                                              {{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "200"}}})},
+                      {"then_key", "enter"}},
+                     next, false);
+        REQUIRE(r.changes.size() == 1);
+        CHECK(r.changes[0].old_value == "120");
+        CHECK(r.changes[0].new_value == "200");
+        auto back = run("gui_element_fill",
+                        {{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "150"}},
+                                                 {{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "120"}}})},
+                         {"then_key", "enter"}},
+                        next, false);
+        CHECK(back.changes.empty());
+    }
+    SECTION("a failed password fill on the same screen claims no change") {
+        auto r = run("gui_element_fill", {{"fields", json::array({{{"element", "wnd[0]/usr/pwdRSYST-BCODE"}, {"value", "hunter2"}}})}},
+                     first, true);
+        CHECK(r.changes.empty());
+    }
+    SECTION("on the same screen SAP pads the value it took: no change") {
+        auto r = run("gui_element_fill", {{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "120"}}})}},
+                     first, false, {{"wnd[0]/usr/txtEKPO-MENGE", "120       "}});
+        CHECK(r.changes.empty());
+    }
+    SECTION("@main/ names the main window") {
+        auto r = run("gui_element_fill", {{"element", "@main/usr/txtEKPO-MENGE"}, {"value", "150"}}, first, false,
+                     {{"wnd[0]/usr/txtEKPO-MENGE", "150"}});
+        REQUIRE(r.changes.size() == 1);
+        CHECK(r.changes[0].field == "wnd[0]/usr/txtEKPO-MENGE");
+        CHECK(r.changes[0].new_value == "150");
+    }
+    SECTION("the key is named only when it was pressed") {
+        auto r = run("gui_element_fill", {{"fields", menge150}, {"then_key", "enter"}}, first, true);
+        CHECK(r.description == "Filled Quantity on \"Change Vendor: Bank Details\" (failed)");
+    }
+    SECTION("fills inside gui_batch are recorded, masked as ever") {
+        json items = json::array({{{"tool", "gui_element_fill"},
+                                   {"arguments", {{"fields", json::array({{{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "150"}},
+                                                                          {{"element", "wnd[0]/usr/txtLFBK-BANKN"}, {"value", "0099"}}})}}}},
+                                  {{"tool", "gui_key_send"}, {"arguments", {{"key", "ENTER"}}}}});
+        auto r = run("gui_batch", {{"items", items}}, next, false);
+        REQUIRE(r.changes.size() == 2);
+        CHECK(r.changes[0].field == "wnd[0]/usr/txtEKPO-MENGE");
+        CHECK(r.changes[0].new_value == "150");
+        CHECK(r.changes[1].new_value == ffy::proto::kMasked);
+        // a failed batch, or one that runs on after errors, claims no value it may not have entered
+        CHECK(run("gui_batch", {{"items", items}}, next, true).changes.empty());
+        CHECK(run("gui_batch", {{"items", items}, {"stop_on_error", false}}, next, false).changes.empty());
+    }
+}
+
 TEST_CASE("trail descriptions: one short line per step without values", "[trail]") {
     ScreenState s = logon_screen();
     CHECK(describe("gui_transaction_start", {{"code", "ME23N"}}, nullptr, &s, {}, false) == "Opened transaction ME23N \"Change Vendor: Bank Details\"");

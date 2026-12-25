@@ -206,8 +206,11 @@ checks what SAP GUI does not report through scripting:
   `SAP_CONNECTION_BROKEN`: scripting keeps
   answering with the stale screen. A `transaction start` that did not start and changed nothing looks again after
   the call (SAP GUI may show the box only then) and answers `SAP_CONNECTION_BROKEN` with `error.replaces`
-  `TRANSACTION_NOT_STARTED`; another dialog found then is named in `error.blocked_by`. `session list` marks such
-  sessions with `blocked_by` (code, dialog title) and `connection_broken: true`. SAP GUI
+  `TRANSACTION_NOT_STARTED`; another dialog found then is named in `error.blocked_by` (code, dialog title, as in
+  `session list`) with its hints. A `key send` that changed nothing looks again too (`error.key`). With several
+  connections to the same system open, an unowned box that names only the system cannot be attributed and blocks
+  none of them. `session list` marks such sessions with `blocked_by` (code, dialog title) and `connection_broken:
+  true`; `doctor` warns about them. SAP GUI
   Security asking whether a script may attach gives `SAP_GUI_SECURITY_PROMPT`; any other dialog owned by one of this
   session's windows `SAP_GUI_DIALOG_BLOCKING`. `error.dialog` holds its title and text. Dialogs of other sessions,
   unowned ones (SAP Logon's) that name neither the session's host nor its system, SAP's own popups and boxes parked off-screen are

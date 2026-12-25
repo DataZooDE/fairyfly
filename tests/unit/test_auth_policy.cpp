@@ -2409,6 +2409,29 @@ TEST_CASE("owner session listing withholds results after cancellation or verific
     CHECK(probes == 0);
 }
 
+// crew review of #174 (F11): the owner's listing keeps a session's broken-connection marker (the code, no dialog text)
+TEST_CASE("owner session listing keeps a visible session's broken-connection marker", "[auth][dispatch][owner-identity]") {
+    Fixture f;
+    Policy policy = write_mode();
+    policy.owner_sap_identities = {"A4H/001/OWNER"};
+    auto d = f.make(policy);
+    Principal p = token("agent", {"session"});
+    d->set_owner_session_listing_provider([](std::chrono::milliseconds, const std::function<bool()>&) {
+        Result r = Result::ok(json::object());
+        r.data = session_list_data();
+        auto& s0 = r.data["connections"][0]["sessions"][0];
+        s0["verified_target"] = {{"system", "A4H/001"}, {"user", "OWNER"}, {"connection_name", "DEV1"}};
+        s0["connection_broken"] = true;
+        s0["blocked_by"] = {{"code", "SAP_CONNECTION_BROKEN"}, {"dialog", "SAP GUI for Windows 800"}};
+        return r;
+    });
+    const auto result = d->call_tool("gui_session_list", json::object(), ctx_for(p));
+    REQUIRE_FALSE(result.is_error);
+    const auto all = everything_of(result);
+    CHECK(all.find("connection_broken") != std::string::npos);
+    CHECK(all.find("SAP_CONNECTION_BROKEN") != std::string::npos);
+}
+
 TEST_CASE("owner discovery uses verified worker targets without tray COM enumeration", "[auth][dispatch][owner-identity]") {
     Fixture f;
     Policy policy = write_mode();
