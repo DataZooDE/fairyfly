@@ -20,16 +20,76 @@ namespace ffy::link {
 
 using json = nlohmann::json;
 
-Agent::Agent(State s, AgentConfig c) : st_(std::move(s)), cfg_(std::move(c)), ver_(st_.issuer, st_.tenant, st_.gateway_keys) {
-    tools_ = cfg_.local ? cfg_.local : http_local_tools(cfg_.local_url, cfg_.local_token);
-}
+struct Agent::Core : std::enable_shared_from_this<Agent::Core> {
+    struct LocalTool { bool destructive = false; };
+    Core(State s, AgentConfig c) : st_(std::move(s)), cfg_(std::move(c)), ver_(st_.issuer, st_.tenant, st_.gateway_keys) {
+        tools_ = cfg_.local ? cfg_.local : http_local_tools(cfg_.local_url, cfg_.local_token);
+    }
+    void cancel_all() {
+        std::lock_guard<std::mutex> l(mu_);
+        for (auto& [_, flag] : inflight_) *flag = true;
+    }
+    json call_local(const std::string& method, const json& params, int timeout_ms, const CallInfo& info = {});
+    bool refresh_local();
+    ApprovalResult approved(const assertion::Claims& c, const std::string& tool, const json& args, bool enforced, bool without_asking);
+    void report_clock_skew(int64_t offset_s);
+    Outcome serve(const proto::Frame& req, std::shared_ptr<const std::atomic<bool>> cancel, const std::function<void(const proto::Frame&)>& send);
+    std::vector<proto::Frame> trail_frames(const StepRequest& s, StepRecord rec);
+    void set_trail_policy(const proto::TrailPolicy& p);
+    void set_link_policy(const proto::LinkPolicy& p);
+    bool judges_popups() const;
+    bool apply_control_frame(const proto::Frame& f, bool* saw_clock_skew = nullptr);
+    std::vector<std::string> caps() const;
+    void run(const std::atomic<bool>& stop);
+    bool session(const std::atomic<bool>& stop);
+
+    State st_;
+    AgentConfig cfg_;
+    assertion::Verifier ver_;
+    std::mutex mu_;
+    std::mutex local_mu_;
+    std::condition_variable local_cv_;
+    int local_busy_ = 0;
+    std::map<std::string, LocalTool> local_;
+    json local_tools_ = json::array();
+    std::shared_ptr<LocalTools> tools_;
+    std::map<std::string, int64_t> approved_until_;
+    std::map<std::string, std::shared_ptr<std::atomic<bool>>> inflight_;
+    std::atomic<int> active_{0};
+    std::atomic<int64_t> clock_skew_{0};
+    std::atomic<int> expired_in_a_row_{0};
+    static constexpr int kExpiredAsSkew = 3;
+    proto::TrailPolicy trail_;
+    std::string session_hash_;
+    bool negotiated_bind_ = false;
+    bool negotiated_signed_ctl_ = false;
+    std::atomic<bool> enforced_{false};
+    int told_without_ = -1;
+    std::atomic<bool> startup_allowed_{false};
+    std::mutex policy_mu_;
+    int told_ = -1;
+};
+
+Agent::Agent(State s, AgentConfig c) : core_(std::make_shared<Core>(std::move(s), std::move(c))) {}
 Agent::~Agent() {
-    for (int i = 0; i < 100 && active_ > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    // Cancel inflight workers immediately; detached workers hold shared_ptr<Core>, so destruction never UAFs.
+    core_->cancel_all();
 }
+void Agent::run(const std::atomic<bool>& stop) { core_->run(stop); }
+Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::atomic<bool>> cancel,
+                            const std::function<void(const proto::Frame&)>& send) { return core_->serve(req, std::move(cancel), send); }
+bool Agent::handle_control_frame(const proto::Frame& f) { return core_->apply_control_frame(f, nullptr); }
+void Agent::set_trail_policy(const proto::TrailPolicy& p) { core_->set_trail_policy(p); }
+void Agent::set_link_policy(const proto::LinkPolicy& p) { core_->set_link_policy(p); }
+bool Agent::approval_enforced() const { return core_->enforced_.load(); }
+bool Agent::sap_startup_allowed() const { return core_->startup_allowed_.load(); }
+std::vector<std::string> Agent::caps() const { return core_->caps(); }
+bool Agent::judges_popups() const { return core_->judges_popups(); }
+bool Agent::refresh_local() { return core_->refresh_local(); }
 
 // ---- local fairyfly ---------------------------------------------------------------------------------------------------
 
-json Agent::call_local(const std::string& method, const json& params, int timeout_ms, const CallInfo& info) {
+json Agent::Core::call_local(const std::string& method, const json& params, int timeout_ms, const CallInfo& info) {
     {
         std::unique_lock<std::mutex> l(local_mu_);
         if (!local_cv_.wait_for(l, std::chrono::milliseconds(timeout_ms), [&] { return local_busy_ < std::max(1, cfg_.max_local_concurrency); }))
@@ -37,7 +97,7 @@ json Agent::call_local(const std::string& method, const json& params, int timeou
         local_busy_++;
     }
     struct Slot {
-        Agent& a;
+        Core& a;
         ~Slot() {
             { std::lock_guard<std::mutex> l(a.local_mu_); a.local_busy_--; }
             a.local_cv_.notify_one();
@@ -87,7 +147,7 @@ std::shared_ptr<LocalTools> http_local_tools(std::string url, std::string bearer
     return std::make_shared<HttpLocalTools>(std::move(url), std::move(bearer_token));
 }
 
-bool Agent::refresh_local() {
+bool Agent::Core::refresh_local() {
     try {
         json r = call_local("tools/list", json::object(), 15000);
         if (!r.contains("result") || !r["result"].contains("tools") || !r["result"]["tools"].is_array()) return false;
@@ -113,7 +173,7 @@ bool Agent::refresh_local() {
 // a yes covers that assistant acting for that account, like fairyfly's "don't ask again" (#32)
 static std::string remember_key(const assertion::Claims& c) { return c.client + "\n" + c.sub; }
 
-ApprovalResult Agent::approved(const assertion::Claims& c, const std::string& tool, const nlohmann::json& args, bool enforced, bool without_asking) {
+ApprovalResult Agent::Core::approved(const assertion::Claims& c, const std::string& tool, const nlohmann::json& args, bool enforced, bool without_asking) {
     if (!enforced) {  // enforced: every change asks, an earlier yes covers nothing
         std::lock_guard<std::mutex> l(mu_);
         auto i = approved_until_.find(remember_key(c));
@@ -159,7 +219,7 @@ std::pair<std::string, std::string> refusal(const std::string& reason, int answe
 }
 }  // namespace
 
-void Agent::report_clock_skew(int64_t offset_s) {
+void Agent::Core::report_clock_skew(int64_t offset_s) {
     if (clock_skew_.exchange(offset_s) == offset_s) return;
     if (offset_s == 0) spdlog::info("desktop clock agrees with the gateway again");
     if (cfg_.on_clock_skew) {
@@ -173,7 +233,7 @@ static proto::Frame fail(const std::string& id, const std::string& code, const s
     return f;
 }
 
-Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::atomic<bool>> cancel, const std::function<void(const proto::Frame&)>& send) {
+Agent::Outcome Agent::Core::serve(const proto::Frame& req, std::shared_ptr<const std::atomic<bool>> cancel, const std::function<void(const proto::Frame&)>& send) {
     std::string verdict = approval_reason::kNone;  // what the person decided, in every reply (kCapApproval)
     auto fail = [&verdict](const std::string& id, const std::string& code, const std::string& msg) {
         Outcome o{link::fail(id, code, msg), {}};
@@ -337,21 +397,17 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
             }
             if (record) {
                 sr.request_id = req.id; sr.tool = tool; sr.args = args; sr.info = info;
-                if (req.trail.is_object()) {
-                    sr.shots = req.trail.contains("shots") && req.trail["shots"].is_boolean() && req.trail["shots"].get<bool>();
-                } else {
-                    // Signed trail policy is ON even if unsigned req.trail was stripped: fall back to signed policy!
-                    sr.shots = (mode_policy == "every") || (mode_policy == "changes" && change);
-                }
-                // Enforce signed trail mode locally so an unsigned req.trail cannot escalate shots under mode="changes".
-                if (mode_policy == "changes" && !change) sr.shots = false;
+                // Derive mandatory screenshot capture strictly from the authenticated signed trail policy mode
+                // so unsigned req.trail can neither suppress screenshots (shots=false) nor escalate them under "changes".
+                sr.shots = (mode_policy == "every") || (mode_policy == "changes" && change);
                 // either says blur: blur (a policy change racing a call errs on the private side)
                 sr.blur = blur_policy || !req.trail.contains("blur") || !req.trail["blur"].is_boolean() || req.trail["blur"].get<bool>();
                 if (sr.shots && sr.blur && !cfg_.recorder->can_blur()) {
                     sr.shots = false;
                     withheld = "blur_unsupported";
                 }
-                sr.local = [this, info](const std::string& t, const json& a) { return call_local("tools/call", {{"name", t}, {"arguments", a}}, 15000, info); };
+                std::shared_ptr<Core> self = shared_from_this();
+                sr.local = [self, info](const std::string& t, const json& a) { return self->call_local("tools/call", {{"name", t}, {"arguments", a}}, 15000, info); };
                 try { cfg_.recorder->before(sr); } catch (const std::exception& e) { spdlog::warn("trail: before {} failed: {}", tool, e.what()); }
             }
         }
@@ -398,7 +454,7 @@ bool image_ok(const std::string& mime, const std::string& b) {
 }
 }  // namespace
 
-std::vector<proto::Frame> Agent::trail_frames(const StepRequest& s, StepRecord rec) {
+std::vector<proto::Frame> Agent::Core::trail_frames(const StepRequest& s, StepRecord rec) {
     json changes = json::array();
     for (auto& c : rec.changes) {
         if (changes.size() >= proto::kStepMaxChanges) break;
@@ -450,7 +506,7 @@ std::vector<proto::Frame> Agent::trail_frames(const StepRequest& s, StepRecord r
     return out;
 }
 
-void Agent::set_trail_policy(const proto::TrailPolicy& p) {
+void Agent::Core::set_trail_policy(const proto::TrailPolicy& p) {
     {
         std::lock_guard<std::mutex> l(mu_);
         if (p.to_json() == trail_.to_json()) return;
@@ -461,7 +517,7 @@ void Agent::set_trail_policy(const proto::TrailPolicy& p) {
     if (cfg_.recorder) cfg_.recorder->policy(p);
 }
 
-void Agent::set_link_policy(const proto::LinkPolicy& p) {
+void Agent::Core::set_link_policy(const proto::LinkPolicy& p) {
     std::lock_guard<std::mutex> l(policy_mu_);
     enforced_ = p.approval_enforced;
     startup_allowed_ = p.allow_sap_startup;
@@ -481,11 +537,12 @@ void Agent::set_link_policy(const proto::LinkPolicy& p) {
 // The local guard judges popups only where it surely runs: fairyfly's in-process dispatcher, which turns read-only on
 // for each call of a read-only grant (per_call_read_only), never fairyfly over loopback HTTP in whatever mode it was
 // started (crew F1)
-bool Agent::judges_popups() const {
+bool Agent::Core::judges_popups() const {
     return cfg_.local_judges_popups && !cfg_.allow_local_write_mode && tools_ && tools_->per_call_read_only();
 }
 
-bool Agent::handle_control_frame(const proto::Frame& f) {
+bool Agent::Core::apply_control_frame(const proto::Frame& f, bool* saw_clock_skew) {
+    if (saw_clock_skew) *saw_clock_skew = false;
     std::string sess;
     bool req_signed = cfg_.require_signed_control;
     bool req_sess = false;
@@ -506,6 +563,7 @@ bool Agent::handle_control_frame(const proto::Frame& f) {
             apply_fn(verified);
             return true;
         } catch (const assertion::ClockSkew& e) {
+            if (saw_clock_skew) *saw_clock_skew = true;
             spdlog::warn("control frame {} rejected: {}", type, e.what());
             report_clock_skew(e.offset_s);
             return false;
@@ -521,14 +579,16 @@ bool Agent::handle_control_frame(const proto::Frame& f) {
         return apply_one("policy", f.policy, f.policy_sig, [&](const json& j) { set_link_policy(proto::LinkPolicy::from_json(j)); });
     }
     if (f.t == proto::TReady) {
-        bool ok_t = apply_one("trail", f.trail, f.trail_sig, [&](const json& j) { set_trail_policy(proto::TrailPolicy::from_json(j)); });
-        bool ok_p = apply_one("policy", f.policy, f.policy_sig, [&](const json& j) { set_link_policy(proto::LinkPolicy::from_json(j)); });
-        return ok_t || ok_p;
+        const bool has_t = !f.trail.is_null() || !f.trail_sig.empty();
+        const bool has_p = !f.policy.is_null() || !f.policy_sig.empty();
+        bool ok_t = !has_t || apply_one("trail", f.trail, f.trail_sig, [&](const json& j) { set_trail_policy(proto::TrailPolicy::from_json(j)); });
+        bool ok_p = !has_p || apply_one("policy", f.policy, f.policy_sig, [&](const json& j) { set_link_policy(proto::LinkPolicy::from_json(j)); });
+        return ok_t && ok_p;
     }
     return false;
 }
 
-std::vector<std::string> Agent::caps() const {
+std::vector<std::string> Agent::Core::caps() const {
     std::vector<std::string> c;
     if (cfg_.recorder) {
         c.push_back(proto::kCapTrail);
@@ -611,7 +671,7 @@ std::shared_ptr<Recorder> mcp_recorder() { return std::make_shared<McpRecorder>(
 
 // ---- connection loop ----------------------------------------------------------------------------------------------------
 
-void Agent::run(const std::atomic<bool>& stop) {
+void Agent::Core::run(const std::atomic<bool>& stop) {
     int backoff_ms = 1000;
     std::mt19937_64 rng{std::random_device{}()};
     while (!stop) {
@@ -633,7 +693,7 @@ void Agent::run(const std::atomic<bool>& stop) {
     }
 }
 
-bool Agent::session(const std::atomic<bool>& stop) {
+bool Agent::Core::session(const std::atomic<bool>& stop) {
     std::shared_ptr<WsClient> ws = WsClient::connect(st_.link_url, proto::kSubprotocol, 15000);
     std::atomic<int64_t> last_rx{now_ms()};
     std::atomic<bool> ready{false}, done{false};
@@ -679,7 +739,7 @@ bool Agent::session(const std::atomic<bool>& stop) {
         negotiated_signed_ctl_ = std::find(rd->caps.begin(), rd->caps.end(), proto::kCapSignedControl) != rd->caps.end();
     }
     struct ClearSession {
-        Agent& a;
+        Core& a;
         ~ClearSession() {
             std::string old_sid;
             {
@@ -688,22 +748,22 @@ bool Agent::session(const std::atomic<bool>& stop) {
                 a.session_hash_.clear();
                 a.negotiated_bind_ = false;
                 a.negotiated_signed_ctl_ = false;
-                // Cancel all inflight calls when the session exits so workers unwind promptly.
                 for (auto& [_, flag] : a.inflight_) *flag = true;
             }
             a.ver_.clear_session_control(old_sid);
         }
     } clear_session{*this};
     spdlog::info("link up: device={} gateway={}", st_.device_id, st_.link_url);
-    if ((!rd->trail.is_null() || !rd->trail_sig.empty() || !rd->policy.is_null() || !rd->policy_sig.empty()) &&
-        (cfg_.require_signed_control || !rd->trail_sig.empty() || !rd->policy_sig.empty())) {
-        if (!handle_control_frame(*rd)) {
-            spdlog::warn("handshake: ready control frame failed verification (fail-closed)");
-            if (cfg_.require_signed_control && !rd->trail_sig.empty())
-                throw Error("handshake: ready trail signature verification failed");
+    if (!rd->trail.is_null() || !rd->trail_sig.empty() || !rd->policy.is_null() || !rd->policy_sig.empty()) {
+        bool saw_skew = false;
+        if (!apply_control_frame(*rd, &saw_skew)) {
+            if (saw_skew) {
+                spdlog::warn("handshake: ready control frame skipped due to desktop clock skew; fix system clock");
+            } else if (cfg_.require_signed_control || !rd->trail_sig.empty() || !rd->policy_sig.empty()) {
+                spdlog::warn("handshake: ready control frame failed verification (fail-closed)");
+                throw Error("handshake: ready control frame signature verification failed");
+            }
         }
-    } else {
-        handle_control_frame(*rd);
     }
 
     if (refresh_local() && cfg_.publish_catalog) {
@@ -722,18 +782,19 @@ bool Agent::session(const std::atomic<bool>& stop) {
             auto cancelled = std::make_shared<std::atomic<bool>>(false);
             { std::lock_guard<std::mutex> l(mu_); inflight_[f->id] = cancelled; }
             active_++;
-            // Capture shared_ptr<WsClient> by value so detached workers never UAF if session() exits early.
-            std::thread([this, f = *f, cancelled, w = ws] {
+            // Capture shared_ptr<Core> and shared_ptr<WsClient> by value so detached workers can never UAF.
+            std::shared_ptr<Core> self = shared_from_this();
+            std::thread([self, f = *f, cancelled, w = ws] {
                 struct Cleanup {
-                    Agent& a;
+                    std::shared_ptr<Core> a;
                     std::string id;
                     ~Cleanup() {
-                        { std::lock_guard<std::mutex> l(a.mu_); a.inflight_.erase(id); }
-                        a.active_--;
+                        { std::lock_guard<std::mutex> l(a->mu_); a->inflight_.erase(id); }
+                        a->active_--;
                     }
-                } cleanup{*this, f.id};
+                } cleanup{self, f.id};
                 try {
-                    Outcome o = serve(f, cancelled, [w](const proto::Frame& ev) { w->send_text(ev.dump()); });
+                    Outcome o = self->serve(f, cancelled, [w](const proto::Frame& ev) { w->send_text(ev.dump()); });
                     // also after a cancel: a gateway that waits for it learns which steps ran; others ignore the late reply
                     w->send_text(o.res.dump());
                     for (auto& t : o.trail) w->send_text(t.dump());  // the record follows the answer
@@ -749,14 +810,16 @@ bool Agent::session(const std::atomic<bool>& stop) {
             std::lock_guard<std::mutex> l(mu_);
             if (auto i = inflight_.find(f->id); i != inflight_.end()) *i->second = true;
         } else if (f->t == proto::TTrail || f->t == proto::TPolicy) {
-            handle_control_frame(*f);
+            apply_control_frame(*f, nullptr);
         } else if (f->t == proto::TGoaway) {
             spdlog::info("gateway asked to reconnect ({})", f->kind);
             ws->close();
             break;
         }
     }
-    // let in-flight requests finish writing before the socket object dies
+    // Cancel all inflight calls BEFORE waiting so cooperative workers unwind immediately on disconnect.
+    cancel_all();
+    // let in-flight requests finish writing before exiting the session
     for (int i = 0; i < 200 && active_ > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     return true;
 }

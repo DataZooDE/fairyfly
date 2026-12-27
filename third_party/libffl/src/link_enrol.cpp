@@ -113,8 +113,19 @@ std::string google_login(const std::string& client_id, const std::string& client
     auto res = http_do(r);
     auto parsed = jws::parse_strict_nothrow(res.body);
     auto j = parsed ? *parsed : nlohmann::json();
-    if (!j.is_object() || !j.contains("id_token")) throw Error("token exchange failed: " + (j.is_object() ? j.value("error_description", std::string("?")) : std::string("?")));
-    return j["id_token"];
+    if (!j.is_object() || !j.contains("id_token") || !j["id_token"].is_string()) throw Error("token exchange failed: " + (j.is_object() ? j.value("error_description", std::string("?")) : std::string("?")));
+    const std::string id_token = j["id_token"].get<std::string>();
+    if (!nonce.empty()) {
+        // Check id_token nonce matches the expected desktop key thumbprint before presenting it to /enrol.
+        jws::Token tok = jws::parse(id_token);
+        nlohmann::json claims = jws::parse_strict(tok.payload);
+        const std::string got = claims.is_object() ? claims.value("nonce", std::string()) : std::string();
+        unsigned char diff = got.size() == nonce.size() ? 0 : 1;
+        for (size_t i = 0; i < got.size() && i < nonce.size(); i++) diff |= static_cast<unsigned char>(got[i] ^ nonce[i]);
+        if (!claims.is_object() || diff != 0)
+            throw Error("login failed: id_token nonce mismatch (possible proxy tampering)");
+    }
+    return id_token;
 }
 
 bool is_allowed_browser_url(const std::string& url) {

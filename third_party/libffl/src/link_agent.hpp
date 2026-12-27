@@ -149,45 +149,15 @@ public:
     // (Approver::approval_enforced) on the first call and whenever approval_enforced changes; a gateway that sends
     // none reads as not enforced. Every change is decided under the stricter of this and the call's own grant.
     void set_link_policy(const proto::LinkPolicy& p);
-    bool approval_enforced() const { return enforced_.load(); }  // the last pushed setting (a tray may poll it)
-    bool sap_startup_allowed() const { return startup_allowed_.load(); }
+    bool approval_enforced() const;  // the last pushed setting (a tray may poll it)
+    bool sap_startup_allowed() const;
     std::vector<std::string> caps() const;  // what hello announces
     bool judges_popups() const;  // kCapPopupGuard: local_judges_popups where the local guard surely runs
     bool refresh_local();  // reads the local tool catalog; false if fairyfly is unreachable
 
 private:
-    struct LocalTool { bool destructive = false; };
-    bool session(const std::atomic<bool>& stop);
-    ApprovalResult approved(const assertion::Claims& c, const std::string& tool, const nlohmann::json& args, bool enforced, bool without_asking);
-    nlohmann::json call_local(const std::string& method, const nlohmann::json& params, int timeout_ms, const CallInfo& info = {});
-
-    State st_;
-    AgentConfig cfg_;
-    assertion::Verifier ver_;
-    std::mutex mu_;
-    std::mutex local_mu_;
-    std::condition_variable local_cv_;
-    int local_busy_ = 0;
-    std::map<std::string, LocalTool> local_;
-    nlohmann::json local_tools_ = nlohmann::json::array();
-    std::shared_ptr<LocalTools> tools_;
-    std::map<std::string, int64_t> approved_until_;  // a yes covers further changes of that assistant + account until then
-    std::map<std::string, std::shared_ptr<std::atomic<bool>>> inflight_;
-    std::atomic<int> active_{0};
-    std::atomic<int64_t> clock_skew_{0};  // last value reported to cfg_.on_clock_skew
-    std::atomic<int> expired_in_a_row_{0};  // consecutive expired assertions: from kExpiredAsSkew on, likely the clock
-    void report_clock_skew(int64_t offset_s);
-    static constexpr int kExpiredAsSkew = 3;
-    proto::TrailPolicy trail_;  // guarded by mu_
-    std::string session_hash_;  // current WS handshake nonce hash (S6b/S6c); guarded by mu_
-    bool negotiated_bind_ = false;  // gateway echoed kCapAssertionBind in ready.caps; guarded by mu_
-    bool negotiated_signed_ctl_ = false;  // gateway echoed kCapSignedControl in ready.caps; guarded by mu_
-    std::atomic<bool> enforced_{false};  // LinkPolicy::approval_enforced, as last pushed
-    int told_without_ = -1;               // LinkPolicy::changes_without_asking, as last told to the Approver
-    std::atomic<bool> startup_allowed_{false};
-    std::mutex policy_mu_;               // orders set_link_policy calls and what the Approver is told
-    int told_ = -1;                      // what the Approver was last told (-1: nothing yet); guarded by policy_mu_
-    std::vector<proto::Frame> trail_frames(const StepRequest& s, StepRecord rec);
+    struct Core;
+    std::shared_ptr<Core> core_;
 };
 
 }  // namespace ffy::link

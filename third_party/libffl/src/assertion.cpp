@@ -154,7 +154,8 @@ nlohmann::json Verifier::verify_control(const std::string& token, const std::str
     const int64_t off = ts_sec - now;
     if (ts_sec > now + kFutureLeewaySec)
         throw ClockSkew(off, "control: issued in the future: desktop clock " + std::to_string(off) + " s behind the gateway");
-    if (ts_sec < now - kFutureLeewaySec) throw Error("control: stale frame");
+    if (ts_sec < now - kFutureLeewaySec)
+        throw ClockSkew(off, "control: stale frame: desktop clock " + std::to_string(-off) + " s ahead of the gateway");
     {
         std::lock_guard<std::mutex> lk(mu_);
         const std::string scope = expected_type + "|" + sid;
