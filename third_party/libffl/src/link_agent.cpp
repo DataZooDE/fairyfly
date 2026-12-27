@@ -38,7 +38,7 @@ struct Agent::Core : std::enable_shared_from_this<Agent::Core> {
     void set_trail_policy(const proto::TrailPolicy& p);
     void set_link_policy(const proto::LinkPolicy& p);
     bool judges_popups() const;
-    bool apply_control_frame(const proto::Frame& f, bool* saw_clock_skew = nullptr);
+    bool apply_control_frame(const proto::Frame& f, bool* saw_clock_skew = nullptr, bool* saw_non_skew_error = nullptr);
     std::vector<std::string> caps() const;
     void run(const std::atomic<bool>& stop);
     bool session(const std::atomic<bool>& stop);
@@ -58,6 +58,8 @@ struct Agent::Core : std::enable_shared_from_this<Agent::Core> {
     std::atomic<int> active_{0};
     std::atomic<int64_t> clock_skew_{0};
     std::atomic<int> expired_in_a_row_{0};
+    std::atomic<bool> ready_control_pending_{false};
+    std::shared_ptr<WsClient> current_ws_;  // guarded by mu_
     static constexpr int kExpiredAsSkew = 3;
     proto::TrailPolicy trail_;
     std::string session_hash_;
@@ -221,7 +223,17 @@ std::pair<std::string, std::string> refusal(const std::string& reason, int answe
 
 void Agent::Core::report_clock_skew(int64_t offset_s) {
     if (clock_skew_.exchange(offset_s) == offset_s) return;
-    if (offset_s == 0) spdlog::info("desktop clock agrees with the gateway again");
+    if (offset_s == 0) {
+        spdlog::info("desktop clock agrees with the gateway again");
+        if (ready_control_pending_.exchange(false)) {
+            std::shared_ptr<WsClient> ws;
+            { std::lock_guard<std::mutex> l(mu_); ws = current_ws_; }
+            if (ws) {
+                spdlog::info("reconnecting link to apply pending ready control frames after clock recovery");
+                ws->close();
+            }
+        }
+    }
     if (cfg_.on_clock_skew) {
         try { cfg_.on_clock_skew(offset_s); } catch (const std::exception& e) { spdlog::warn("on_clock_skew failed: {}", e.what()); }
     }
@@ -541,8 +553,9 @@ bool Agent::Core::judges_popups() const {
     return cfg_.local_judges_popups && !cfg_.allow_local_write_mode && tools_ && tools_->per_call_read_only();
 }
 
-bool Agent::Core::apply_control_frame(const proto::Frame& f, bool* saw_clock_skew) {
+bool Agent::Core::apply_control_frame(const proto::Frame& f, bool* saw_clock_skew, bool* saw_non_skew_error) {
     if (saw_clock_skew) *saw_clock_skew = false;
+    if (saw_non_skew_error) *saw_non_skew_error = false;
     std::string sess;
     bool req_signed = cfg_.require_signed_control;
     bool req_sess = false;
@@ -568,6 +581,7 @@ bool Agent::Core::apply_control_frame(const proto::Frame& f, bool* saw_clock_ske
             report_clock_skew(e.offset_s);
             return false;
         } catch (const Error& e) {
+            if (saw_non_skew_error) *saw_non_skew_error = true;
             spdlog::warn("control frame {} rejected: {}", type, e.what());
             return false;
         }
@@ -581,8 +595,11 @@ bool Agent::Core::apply_control_frame(const proto::Frame& f, bool* saw_clock_ske
     if (f.t == proto::TReady) {
         const bool has_t = !f.trail.is_null() || !f.trail_sig.empty();
         const bool has_p = !f.policy.is_null() || !f.policy_sig.empty();
-        bool ok_t = !has_t || apply_one("trail", f.trail, f.trail_sig, [&](const json& j) { set_trail_policy(proto::TrailPolicy::from_json(j)); });
-        bool ok_p = !has_p || apply_one("policy", f.policy, f.policy_sig, [&](const json& j) { set_link_policy(proto::LinkPolicy::from_json(j)); });
+        // Evaluate BOTH fields unconditionally so a ClockSkew on one never masks a hard signature failure on the other.
+        bool ok_t = true;
+        if (has_t) ok_t = apply_one("trail", f.trail, f.trail_sig, [&](const json& j) { set_trail_policy(proto::TrailPolicy::from_json(j)); });
+        bool ok_p = true;
+        if (has_p) ok_p = apply_one("policy", f.policy, f.policy_sig, [&](const json& j) { set_link_policy(proto::LinkPolicy::from_json(j)); });
         return ok_t && ok_p;
     }
     return false;
@@ -734,34 +751,41 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
     ready = true;
     {
         std::lock_guard<std::mutex> l(mu_);
+        current_ws_ = ws;
         session_hash_ = proto::session_hash(ch->nonce_g, hello.nonce_c, st_.tenant, st_.device_id);
         negotiated_bind_ = std::find(rd->caps.begin(), rd->caps.end(), proto::kCapAssertionBind) != rd->caps.end();
         negotiated_signed_ctl_ = std::find(rd->caps.begin(), rd->caps.end(), proto::kCapSignedControl) != rd->caps.end();
     }
     struct ClearSession {
         Core& a;
+        std::shared_ptr<WsClient> ws;
         ~ClearSession() {
             std::string old_sid;
             {
                 std::lock_guard<std::mutex> l(a.mu_);
+                if (a.current_ws_ == ws) a.current_ws_.reset();
                 old_sid = std::move(a.session_hash_);
                 a.session_hash_.clear();
                 a.negotiated_bind_ = false;
                 a.negotiated_signed_ctl_ = false;
                 for (auto& [_, flag] : a.inflight_) *flag = true;
             }
+            a.ready_control_pending_ = false;
             a.ver_.clear_session_control(old_sid);
         }
-    } clear_session{*this};
+    } clear_session{*this, ws};
     spdlog::info("link up: device={} gateway={}", st_.device_id, st_.link_url);
     if (!rd->trail.is_null() || !rd->trail_sig.empty() || !rd->policy.is_null() || !rd->policy_sig.empty()) {
         bool saw_skew = false;
-        if (!apply_control_frame(*rd, &saw_skew)) {
-            if (saw_skew) {
-                spdlog::warn("handshake: ready control frame skipped due to desktop clock skew; fix system clock");
-            } else if (cfg_.require_signed_control || !rd->trail_sig.empty() || !rd->policy_sig.empty()) {
+        bool saw_non_skew = false;
+        if (!apply_control_frame(*rd, &saw_skew, &saw_non_skew)) {
+            if (saw_non_skew && (cfg_.require_signed_control || !rd->trail_sig.empty() || !rd->policy_sig.empty())) {
                 spdlog::warn("handshake: ready control frame failed verification (fail-closed)");
                 throw Error("handshake: ready control frame signature verification failed");
+            }
+            if (saw_skew) {
+                ready_control_pending_ = true;
+                spdlog::warn("handshake: ready control frame skipped due to desktop clock skew; will reconnect after clock recovery");
             }
         }
     }
@@ -780,7 +804,13 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
         if (f->t == proto::TReq) {
             if (active_ >= 32) { ws->send_text(fail(f->id, "SERVER_BUSY", "desktop agent is busy").dump()); continue; }
             auto cancelled = std::make_shared<std::atomic<bool>>(false);
-            { std::lock_guard<std::mutex> l(mu_); inflight_[f->id] = cancelled; }
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                if (!inflight_.emplace(f->id, cancelled).second) {
+                    ws->send_text(fail(f->id, "SERVER_BUSY", "duplicate active request id").dump());
+                    continue;
+                }
+            }
             active_++;
             // Capture shared_ptr<Core> and shared_ptr<WsClient> by value so detached workers can never UAF.
             std::shared_ptr<Core> self = shared_from_this();
@@ -788,11 +818,16 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
                 struct Cleanup {
                     std::shared_ptr<Core> a;
                     std::string id;
+                    std::shared_ptr<std::atomic<bool>> tok;
                     ~Cleanup() {
-                        { std::lock_guard<std::mutex> l(a->mu_); a->inflight_.erase(id); }
+                        {
+                            std::lock_guard<std::mutex> l(a->mu_);
+                            auto it = a->inflight_.find(id);
+                            if (it != a->inflight_.end() && it->second == tok) a->inflight_.erase(it);
+                        }
                         a->active_--;
                     }
-                } cleanup{self, f.id};
+                } cleanup{self, f.id, cancelled};
                 try {
                     Outcome o = self->serve(f, cancelled, [w](const proto::Frame& ev) { w->send_text(ev.dump()); });
                     // also after a cancel: a gateway that waits for it learns which steps ran; others ignore the late reply

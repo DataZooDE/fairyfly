@@ -162,8 +162,10 @@ std::optional<nlohmann::json> verify_bootstrap_attestation(const std::string& at
         throw Error("bootstrap attestation: desktop clock is " + std::to_string(d) + " s " +
                     (off < 0 ? "ahead of" : "behind") + " the gateway's; sync the system clock and try again");
     }
-    if (claims.contains("exp") && claims["exp"].is_number_integer()) {
+    if (claims.contains("exp")) {
+        if (!claims["exp"].is_number_integer()) throw Error("bootstrap attestation: invalid exp");
         const int64_t exp = claims["exp"].get<int64_t>();
+        if (exp <= 0 || exp < iat) throw Error("bootstrap attestation: invalid exp");
         if (exp < now - 30) throw Error("bootstrap attestation: expired");
     }
 
