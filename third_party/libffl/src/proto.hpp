@@ -133,6 +133,9 @@ struct Frame {
 std::string proof_input(const std::string& nonce_g, const std::string& nonce_c, const std::string& tenant, const std::string& device_id);
 // Session handshake nonce hash bound into assertions and control frames (S6b/S6c).
 std::string session_hash(const std::string& nonce_g, const std::string& nonce_c, const std::string& tenant, const std::string& device_id);
+// S6a: derive the 6-digit pairing match number bound to (match_nonce, pid, desktop_key_thumbprint) so both
+// QR and manual-code pairing fail with WRONG_NUMBER if a proxy swapped the desktop key in /pair/start.
+std::string derive_pairing_match(const std::string& match_nonce, const std::string& pid, const std::string& desktop_key_tp);
 std::string new_request_id(const std::string& instance);
 std::string instance_of(const std::string& request_id);
 

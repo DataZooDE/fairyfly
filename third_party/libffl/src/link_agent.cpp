@@ -183,7 +183,8 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
     const json& rpc = req.rpc;
     std::string tool;
     json args = json::object();
-    const bool valid_tools_call = rpc.is_object() && rpc.value("method", std::string()) == "tools/call" &&
+    const bool valid_tools_call = rpc.is_object() && rpc.contains("method") && rpc["method"].is_string() &&
+                                  rpc["method"].get<std::string>() == "tools/call" &&
                                   rpc.contains("params") && rpc["params"].is_object() &&
                                   rpc["params"].contains("name") && rpc["params"]["name"].is_string();
     if (valid_tools_call) {
@@ -221,6 +222,9 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
         spdlog::warn("assertion rejected ({}): {}", req.id, e.what());
         std::string why = e.what();
         if (why.rfind("assertion: ", 0) == 0) why = why.substr(11);
+        if (why == "missing tool binding" || why == "missing args_sha256 binding" || why == "missing session binding")
+            return fail(req.id, "GATEWAY_UPDATE_REQUIRED",
+                        "the gateway did not include required security binding claims (" + why + "); update the gateway and try again");
         return fail(req.id, "ASSERTION_REJECTED", "the desktop rejected the gateway's authorization (" + why + ")");
     }
     expired_in_a_row_ = 0;
@@ -324,14 +328,18 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
         std::string withheld;
         if (cfg_.recorder && req.trail.is_object()) {
             bool blur_policy = true;
+            std::string mode_policy = "every";
             {
                 std::lock_guard<std::mutex> l(mu_);
                 record = trail_.on;
                 blur_policy = trail_.blur;
+                mode_policy = trail_.mode;
             }
             if (record) {
                 sr.request_id = req.id; sr.tool = tool; sr.args = args; sr.info = info;
                 sr.shots = req.trail.contains("shots") && req.trail["shots"].is_boolean() && req.trail["shots"].get<bool>();
+                // Enforce signed trail mode locally so an unsigned req.trail cannot escalate shots under mode="changes".
+                if (mode_policy == "changes" && !change) sr.shots = false;
                 // either says blur: blur (a policy change racing a call errs on the private side)
                 sr.blur = blur_policy || !req.trail.contains("blur") || !req.trail["blur"].is_boolean() || req.trail["blur"].get<bool>();
                 if (sr.shots && sr.blur && !cfg_.recorder->can_blur()) {
@@ -494,6 +502,9 @@ bool Agent::handle_control_frame(const proto::Frame& f) {
             return true;
         } catch (const Error& e) {
             spdlog::warn("control frame {} rejected: {}", type, e.what());
+            if (std::string(e.what()).find("issued in the future") != std::string::npos) {
+                report_clock_skew(assertion::kFutureLeewaySec + 1);
+            }
             return false;
         }
     };
@@ -690,12 +701,26 @@ bool Agent::session(const std::atomic<bool>& stop) {
             { std::lock_guard<std::mutex> l(mu_); inflight_[f->id] = cancelled; }
             active_++;
             std::thread([this, f = *f, cancelled, w = ws.get()] {
-                Outcome o = serve(f, cancelled, [w](const proto::Frame& ev) { w->send_text(ev.dump()); });
-                // also after a cancel: a gateway that waits for it learns which steps ran; others ignore the late reply
-                w->send_text(o.res.dump());
-                for (auto& t : o.trail) w->send_text(t.dump());  // the record follows the answer
-                { std::lock_guard<std::mutex> l(mu_); inflight_.erase(f.id); }
-                active_--;
+                struct Cleanup {
+                    Agent& a;
+                    std::string id;
+                    ~Cleanup() {
+                        { std::lock_guard<std::mutex> l(a.mu_); a.inflight_.erase(id); }
+                        a.active_--;
+                    }
+                } cleanup{*this, f.id};
+                try {
+                    Outcome o = serve(f, cancelled, [w](const proto::Frame& ev) { w->send_text(ev.dump()); });
+                    // also after a cancel: a gateway that waits for it learns which steps ran; others ignore the late reply
+                    w->send_text(o.res.dump());
+                    for (auto& t : o.trail) w->send_text(t.dump());  // the record follows the answer
+                } catch (const std::exception& e) {
+                    spdlog::warn("request handler failed ({}): {}", f.id, e.what());
+                    w->send_text(fail(f.id, "LOCAL_ERROR", "desktop failed to process request").dump());
+                } catch (...) {
+                    spdlog::warn("request handler failed ({}): unknown error", f.id);
+                    w->send_text(fail(f.id, "LOCAL_ERROR", "desktop failed to process request").dump());
+                }
             }).detach();
         } else if (f->t == proto::TCancel) {
             std::lock_guard<std::mutex> l(mu_);

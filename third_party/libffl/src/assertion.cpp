@@ -148,20 +148,20 @@ nlohmann::json Verifier::verify_control(const std::string& token, const std::str
     if (jti.empty()) throw Error("control: missing jti");
     const int64_t ts_ms = j.contains("iat_ms") && j["iat_ms"].is_number_integer() ? j["iat_ms"].get<int64_t>() : int64_t(0);
     if (ts_ms <= 0) throw Error("control: missing iat_ms");
-    // Freshness check prevents replaying a captured signed control frame after a desktop restart.
+    // Freshness check aligned with assertion tolerance prevents silent control-frame drops at 61-89s skew.
     const int64_t now = now_fn();
     const int64_t ts_sec = ts_ms / 1000;
-    constexpr int64_t kMaxControlAgeSec = 60;
     if (ts_sec > now + kFutureLeewaySec) throw Error("control: issued in the future");
-    if (ts_sec < now - kMaxControlAgeSec) throw Error("control: stale frame");
+    if (ts_sec < now - kFutureLeewaySec) throw Error("control: stale frame");
     {
         std::lock_guard<std::mutex> lk(mu_);
+        const std::string scope = expected_type + "|" + sid;
         auto& seen = seen_ctl_jti_[expected_type];
         for (auto it = seen.begin(); it != seen.end();) it = it->second < ts_ms - kSeenKeepSec * 1000 ? seen.erase(it) : std::next(it);
         if (!seen.emplace(jti, ts_ms).second) throw Error("control: replay");
-        auto it = last_ctl_ms_.find(expected_type);
+        auto it = last_ctl_ms_.find(scope);
         if (it != last_ctl_ms_.end() && ts_ms < it->second) throw Error("control: stale frame (rollback rejected)");
-        last_ctl_ms_[expected_type] = ts_ms;
+        last_ctl_ms_[scope] = ts_ms;
     }
     return j["body"];
 }

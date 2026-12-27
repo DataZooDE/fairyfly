@@ -26,9 +26,21 @@ bool is_hosted_saas_url(const std::string& base_url) {
     try {
         auto u = parse_url(base_url);
         const std::string h = lower(u.host);
-        return h == "app.fairyfly.de" || h == "app.fairyfly.app" ||
+        return h == "app.fairyfly.io" || h == "app.fairyfly.de" || h == "app.fairyfly.app" ||
+               h == "fairyfly.io" || h == "fairyfly.de" || h == "fairyfly.app" ||
+               (h.size() > 12 && h.compare(h.size() - 12, 12, ".fairyfly.io") == 0) ||
                (h.size() > 12 && h.compare(h.size() - 12, 12, ".fairyfly.de") == 0) ||
                (h.size() > 13 && h.compare(h.size() - 13, 13, ".fairyfly.app") == 0);
+    } catch (const Error&) {
+        return false;
+    }
+}
+
+bool is_loopback_url(const std::string& base_url) {
+    if (base_url.empty()) return false;
+    try {
+        auto u = parse_url(base_url);
+        return u.host == "127.0.0.1" || iequals(u.host, "localhost") || u.host == "[::1]";
     } catch (const Error&) {
         return false;
     }
@@ -60,8 +72,15 @@ TrustConfig default_trust_config(const std::string& base_url) {
     if (is_hosted_saas_url(base_url)) {
         for (size_t i = 0; kCompiledSaasRootPins[i] != nullptr; i++) {
             tc.root_pins.emplace_back(kCompiledSaasRootPins[i]);
-            tc.require_pin = true;
         }
+        // Always fail closed for hosted SaaS origins even before compiled-in pins are populated.
+        tc.require_pin = true;
+    } else if (!base_url.empty() && !is_loopback_url(base_url)) {
+        // Non-loopback origins fail closed unless explicitly pinned or dev opt-in is set.
+        if (env_or("FFY_ALLOW_UNPINNED_DEV") == "1") tc.allow_unpinned = true;
+        else if (tc.root_keys.empty() && tc.root_pins.empty()) tc.require_pin = true;
+    } else if (tc.root_keys.empty() && tc.root_pins.empty()) {
+        tc.allow_unpinned = true;
     }
     return tc;
 }
@@ -70,9 +89,10 @@ std::optional<nlohmann::json> verify_bootstrap_attestation(const std::string& at
                                                            const std::string& expected_typ,
                                                            const std::string& expected_desktop_tp,
                                                            const TrustConfig& trust) {
+    const bool pinned = trust.require_pin || !trust.root_keys.empty() || !trust.root_pins.empty();
     if (attestation.empty()) {
-        if (!trust.empty())
-            throw Error("bootstrap response is missing the required gateway attestation (possible TLS-intercepting proxy)");
+        if (pinned || !trust.allow_unpinned)
+            throw Error("bootstrap response is missing the required gateway attestation (possible TLS-intercepting proxy or missing --trust-root-pin)");
         return std::nullopt;
     }
     jws::Token t = jws::parse(attestation);
@@ -98,7 +118,7 @@ std::optional<nlohmann::json> verify_bootstrap_attestation(const std::string& at
             PKey ec = Jwk::from_json(jwk_json).ec();
             const std::string tp = thumbprint(ec);
             if (tp != kid) return;
-            if (!trust.empty()) {
+            if (pinned || !trust.allow_unpinned) {
                 for (const auto& pin : trust.root_pins) {
                     if (ct_equal_str(tp, pin)) {
                         verify_key = ec;
@@ -110,7 +130,7 @@ std::optional<nlohmann::json> verify_bootstrap_attestation(const std::string& at
             }
         } catch (const Error&) {}
     };
-    if (!verify_key && (trust.empty() || !trust.root_pins.empty())) {
+    if (!verify_key && ((trust.allow_unpinned && !pinned) || !trust.root_pins.empty())) {
         if (claims.contains("root_key")) check_candidate_against_pins(claims["root_key"]);
         if (!verify_key && claims.contains("gateway_keys") && claims["gateway_keys"].is_array()) {
             for (const auto& gk : claims["gateway_keys"]) {
@@ -120,7 +140,7 @@ std::optional<nlohmann::json> verify_bootstrap_attestation(const std::string& at
         }
     }
     if (!verify_key) {
-        if (!trust.empty())
+        if (pinned || !trust.allow_unpinned)
             throw Error("bootstrap attestation signed by untrusted gateway key (possible TLS-intercepting proxy or wrong trust root pin)");
         throw Error("bootstrap attestation: signing key not found");
     }
@@ -131,11 +151,16 @@ std::optional<nlohmann::json> verify_bootstrap_attestation(const std::string& at
     if (got_tp.empty() || !ct_equal_str(got_tp, expected_desktop_tp))
         throw Error("bootstrap attestation: desktop key thumbprint mismatch (possible key swap during pairing)");
 
-    // Freshness check (reject stale replays and far-future iat).
+    // Freshness check (reject stale replays and far-future iat with actionable clock-skew guidance).
     const int64_t iat = claims.contains("iat") && claims["iat"].is_number_integer() ? claims["iat"].get<int64_t>() : int64_t(0);
     const int64_t now = now_unix();
-    if (iat <= 0 || iat > now + 90 || iat < now - 600)
-        throw Error("bootstrap attestation: stale or invalid iat");
+    if (iat <= 0) throw Error("bootstrap attestation: missing iat");
+    if (iat > now + 90 || iat < now - 600) {
+        const int64_t off = iat - now;
+        const int64_t d = off < 0 ? -off : off;
+        throw Error("bootstrap attestation: desktop clock is " + std::to_string(d) + " s " +
+                    (off < 0 ? "ahead of" : "behind") + " the gateway's; sync the system clock and try again");
+    }
 
     // Validate link_url scheme (wss:// or loopback ws:// only).
     const std::string link_url = claims.value("link_url", std::string());

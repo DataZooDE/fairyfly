@@ -103,6 +103,13 @@ std::string proof_input(const std::string& g, const std::string& c, const std::s
 std::string session_hash(const std::string& g, const std::string& c, const std::string& t, const std::string& d) {
     return b64url_encode(sha256("ffl1-sess|" + g + "|" + c + "|" + t + "|" + d));
 }
+std::string derive_pairing_match(const std::string& match_nonce, const std::string& pid, const std::string& desktop_key_tp) {
+    const std::string h = sha256("ffl-pair-match|" + match_nonce + "|" + pid + "|" + desktop_key_tp);
+    uint32_t v = (uint32_t(uint8_t(h[0])) << 24) | (uint32_t(uint8_t(h[1])) << 16) |
+                 (uint32_t(uint8_t(h[2])) << 8) | uint8_t(h[3]);
+    std::string out = std::to_string(v % 1000000u);
+    return std::string(6 - out.size(), '0') + out;
+}
 std::string new_request_id(const std::string& instance) { return instance + "." + rand_hex(16); }
 std::string instance_of(const std::string& id) {
     auto i = id.find('.');

@@ -19,6 +19,7 @@
 #include "include/link/trail_recorder.h"
 #include "include/link/trail_screen_source.h"
 #include "assertion.hpp"
+#include "jws.hpp"
 #include "crypto.hpp"
 #include "link_agent.hpp"
 #include "signer.hpp"
@@ -1104,6 +1105,8 @@ struct AgentRig {
         c.grants.tools = {"screen", "element"};
         c.grants.allow_write = true;
         c.grants.approval = "none";
+        c.tool = tool;
+        c.args_sha256 = ffy::jws::args_sha256(args);
         ffy::proto::Frame f;
         f.t = ffy::proto::TReq; f.id = c.req; f.assertion = ffy::assertion::sign(gw, c);
         f.rpc = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", {{"name", tool}, {"arguments", args}}}};

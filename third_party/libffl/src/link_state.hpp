@@ -13,6 +13,7 @@ struct TrustConfig {
     std::vector<Jwk> root_keys;         // pinned EC P-256 public root keys
     std::vector<std::string> root_pins; // pinned RFC 7638 thumbprints (base64url SHA-256)
     bool require_pin = false;           // fail closed if attestation is missing or unsigned
+    bool allow_unpinned = false;        // explicit local-dev opt-in only (never enabled for hosted SaaS)
     bool empty() const { return root_keys.empty() && root_pins.empty() && !require_pin; }
 };
 

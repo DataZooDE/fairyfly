@@ -8,6 +8,7 @@
 
 #include "http_client.hpp"
 #include "jws.hpp"
+#include "proto.hpp"
 
 namespace ffy::link {
 
@@ -55,7 +56,13 @@ PairingDisplay PairingClient::start() {
     if (link_pid != pid_ || link_secret.empty())
         throw Error("pairing: mismatched pairing id or missing secret in link");
     link = base_ + "/p#" + link_pid + "." + link_secret + "." + desktop_key_tp_;
-    return {link, j.value("code", ""), j.value("match", ""), j.value("expires_in", 0)};
+    // S6a: bind the 6-digit match number to the desktop's own key thumbprint when match_nonce is provided
+    // so both QR and manual-code pairing fail with WRONG_NUMBER if a proxy swapped the key in /pair/start.
+    std::string shown_match = j.value("match", "");
+    if (const std::string mn = j.value("match_nonce", ""); !mn.empty()) {
+        shown_match = proto::derive_pairing_match(mn, pid_, desktop_key_tp_);
+    }
+    return {link, j.value("code", ""), shown_match, j.value("expires_in", 0)};
 }
 
 std::optional<State> PairingClient::collect(const std::string& pid, const PKey& key) {
@@ -83,19 +90,25 @@ std::optional<State> PairingClient::collect(const std::string& pid, const PKey& 
         st.tenant = vc.value("tenant", std::string());
         st.link_url = vc.value("link_url", std::string());
         st.issuer = vc.value("iss", std::string());
+        // Read confirmation identity fields exclusively from the signed attestation.
+        st.email = vc.value("email", std::string());
+        st.tenant_name = vc.value("tenant_name", std::string());
+        st.provider = vc.value("provider", std::string());
+        st.email_verified = vc.value("email_verified", false);
+        st.idp_directory = vc.value("idp_directory", std::string());
         for (auto& k : vc.value("gateway_keys", json::array())) st.gateway_keys.push_back(Jwk::from_json(k));
     } else {
         st.device_id = j.value("device_id", "");
         st.tenant = j.value("tenant", "");
         st.link_url = j.value("link_url", "");
         st.issuer = j.value("issuer", "");
+        st.email = j.value("email", "");
+        st.tenant_name = j.value("tenant_name", "");
+        st.provider = j.value("provider", "");
+        st.email_verified = j.value("email_verified", false);
+        st.idp_directory = j.value("idp_directory", "");
         for (auto& k : j.value("gateway_keys", json::array())) st.gateway_keys.push_back(Jwk::from_json(k));
     }
-    st.email = j.value("email", "");
-    st.tenant_name = j.value("tenant_name", "");
-    st.provider = j.value("provider", "");
-    st.email_verified = j.value("email_verified", false);
-    st.idp_directory = j.value("idp_directory", "");
     if (st.device_id.empty() || st.gateway_keys.empty()) throw Error("pairing: malformed result");
     status_ = "approved";
     return st;

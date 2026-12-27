@@ -54,6 +54,7 @@ State enrol(const std::string& gateway_base, const std::string& id_token, const 
         st.link_url = vc.value("link_url", std::string());
         st.issuer = vc.value("iss", std::string());
         st.tenant = vc.value("tenant", std::string());
+        st.email = vc.value("email", std::string());
         for (auto& k : vc.value("gateway_keys", nlohmann::json::array())) st.gateway_keys.push_back(Jwk::from_json(k));
     } else {
         auto s = [&](const char* k) { return j.value(k, std::string()); };
@@ -61,9 +62,9 @@ State enrol(const std::string& gateway_base, const std::string& id_token, const 
         st.link_url = s("link_url");
         st.issuer = s("issuer");
         st.tenant = s("tenant");
+        st.email = s("email");
         for (auto& k : j["gateway_keys"]) st.gateway_keys.push_back(Jwk::from_json(k));
     }
-    st.email = j.value("email", std::string());
     if (st.device_id.empty() || st.gateway_keys.empty()) throw Error("enrolment: malformed response");
     if (st.link_url.empty()) throw Error("enrolment: gateway has no public link URL configured (FFY_PUBLIC_LINK_URL)");
     return st;
@@ -109,7 +110,8 @@ std::string google_login(const std::string& client_id, const std::string& client
     r.body = "code=" + url_encode(code) + "&client_id=" + url_encode(client_id) + "&client_secret=" + url_encode(client_secret) +
              "&redirect_uri=" + url_encode(redirect) + "&grant_type=authorization_code&code_verifier=" + verifier;
     auto res = http_do(r);
-    auto j = nlohmann::json::parse(res.body, nullptr, false);
+    auto parsed = jws::parse_strict_nothrow(res.body);
+    auto j = parsed ? *parsed : nlohmann::json();
     if (!j.is_object() || !j.contains("id_token")) throw Error("token exchange failed: " + (j.is_object() ? j.value("error_description", std::string("?")) : std::string("?")));
     return j["id_token"];
 }
@@ -117,7 +119,7 @@ std::string google_login(const std::string& client_id, const std::string& client
 bool is_allowed_browser_url(const std::string& url) {
     if (url.empty() || url.size() > 4096) return false;
     for (unsigned char c : url) {
-        if (c < 0x21 || c == 0x7f) return false;  // reject control chars and whitespace
+        if (c < 0x21 || c == 0x7f || c == '"') return false;  // reject control chars, whitespace, and quotes
     }
     try {
         Url u = parse_url(url);

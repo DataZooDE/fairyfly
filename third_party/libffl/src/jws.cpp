@@ -198,18 +198,18 @@ void append_jcs_number(std::string& out, double v) {
     const double av = std::abs(v);
     char buf[64];
     if (av >= 1e-6 && av < 1e21) {
-        auto gr = std::to_chars(buf, buf + sizeof(buf), v);
+        // Use scientific shortest round-trip (matches ECMAScript Number.prototype.toString / RFC 8785 §3.2.2.3).
+        auto gr = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::scientific);
         if (gr.ec != std::errc{}) throw Error("JCS: number format failed");
         std::string gs(buf, gr.ptr);
-        if (gs.find('e') == std::string::npos && gs.find('E') == std::string::npos) {
-            out += gs;
-            return;
-        }
-        // Convert shortest scientific form m[eE][+-]exp to fixed decimal per ECMAScript 7.1.12.1
-        bool neg = gs[0] == '-';
-        size_t start = neg ? 1 : 0;
+        // Strip trailing fractional zeros in mantissa before expanding to fixed decimal.
+        size_t start = gs[0] == '-' ? 1 : 0;
         size_t ep = gs.find_first_of("eE", start);
         std::string mant = gs.substr(start, ep - start);
+        if (auto dot = mant.find('.'); dot != std::string::npos) {
+            while (!mant.empty() && mant.back() == '0') mant.pop_back();
+            if (!mant.empty() && mant.back() == '.') mant.pop_back();
+        }
         int exp = std::stoi(gs.substr(ep + 1));
         std::string digits;
         int frac_len = 0;
@@ -221,7 +221,7 @@ void append_jcs_number(std::string& out, double v) {
             frac_len = int(mant.size() - dp - 1);
         }
         int point = int(digits.size()) - frac_len + exp;
-        if (neg) out.push_back('-');
+        if (start) out.push_back('-');
         if (point <= 0) {
             out += "0.";
             out.append(size_t(-point), '0');
@@ -304,6 +304,8 @@ std::string Token::str(const char* k) const {
 }
 
 nlohmann::json parse_strict(std::string_view text, size_t max_depth) {
+    // Reject raw NUL bytes because nlohmann::json::sax_parse treats '\0' as EOF.
+    if (text.find('\0') != std::string_view::npos) throw Error("raw NUL byte in JSON");
     StrictSax sax(max_depth);
     bool parsed = json::sax_parse(text.begin(), text.end(), &sax);
     if (!parsed || !sax.ok()) throw Error(sax.error().empty() ? "malformed JSON" : sax.error());

@@ -360,7 +360,8 @@ Result link_pair(const LinkOptions& options, const PairIo& io) {
     try {
         out << "Contacting " << o.gateway << "\xE2\x80\xA6" << std::endl;
         if (io.on_contacting) io.on_contacting(o.gateway);
-        auto pc = std::make_shared<ffy::link::PairingClient>(o.gateway, host_name(), "Windows", fairyfly::display_version());
+        auto pc = std::make_shared<ffy::link::PairingClient>(o.gateway, host_name(), "Windows", fairyfly::display_version(),
+                                                             ffy::link::default_trust_config(o.gateway));
         const auto t0 = std::chrono::steady_clock::now();
         auto shown = unless_stopped<ffy::link::PairingDisplay>([pc] { return pc->start(); }, stop);
         if (!shown) return cancelled();
