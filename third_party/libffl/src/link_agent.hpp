@@ -122,6 +122,8 @@ struct AgentConfig {
     bool require_assertion_binding = true;
     // S6c: require gateway-signed ES256 JWS (trail_sig/policy_sig) on trail and policy frames (fail-safe default: true)
     bool require_signed_control = true;
+    // Phase 5: preferred WebSocket subprotocol offer (defaults to datazoo-link.v1 with automatic ffl.v1 fallback).
+    std::string subprotocol = "datazoo-link.v1, ffl.v1";
 };
 
 class Agent {

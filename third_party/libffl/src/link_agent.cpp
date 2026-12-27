@@ -11,6 +11,8 @@
 
 #include "approval_summary.hpp"
 #include "crypto.hpp"
+#include "datazoo/link/core/frame_codec.hpp"
+#include "dz_wire.hpp"
 #include "http_client.hpp"
 #include "jws.hpp"
 #include "policy.hpp"
@@ -704,7 +706,27 @@ void Agent::Core::run(const std::atomic<bool>& stop) {
 }
 
 bool Agent::Core::session(const std::atomic<bool>& stop) {
-    std::shared_ptr<WsClient> ws = WsClient::connect(st_.link_url, proto::kSubprotocol, 15000);
+    std::shared_ptr<WsClient> ws = WsClient::connect(st_.link_url, cfg_.subprotocol, 15000);
+    const bool dz_mode = (ws->subprotocol() == datazoo::link::core::kSubprotocol);
+    auto dz_streams = std::make_shared<dz_wire::StreamIdMap>();
+    dz_wire::Reassembler dz_reasm;
+    auto send_frame = [ws, dz_mode, dz_streams](const proto::Frame& f) -> bool {
+        if (!dz_mode) return ws->send_text(f.dump());
+        try {
+            for (const auto& w : dz_wire::encode_wire(f, *dz_streams)) {
+                if (!ws->send_text(w)) return false;
+            }
+            return true;
+        } catch (const std::exception& e) {
+            spdlog::warn("datazoo-link encode failed ({}): {}", f.t, e.what());
+            return false;
+        }
+    };
+    auto decode_frame = [&](const std::string& raw, bool* proto_err) -> std::optional<proto::Frame> {
+        if (proto_err) *proto_err = false;
+        if (!dz_mode) return proto::Frame::parse(raw);
+        return dz_wire::decode_wire(raw, *dz_streams, dz_reasm, proto_err);
+    };
     std::atomic<int64_t> last_rx{now_ms()};
     std::atomic<bool> ready{false}, done{false};
     const int64_t t0 = now_ms();
@@ -718,7 +740,7 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
             if (ready && now_ms() >= next_ping) {
                 proto::Frame p;
                 p.t = proto::TPing;
-                ws->send_text(p.dump());
+                send_frame(p);
                 next_ping = now_ms() + 20000;
             }
         }
@@ -728,17 +750,17 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
     proto::Frame hello;
     hello.t = proto::THello; hello.device_id = st_.device_id; hello.tenant = st_.tenant; hello.proto = proto::kVersion; hello.agent_version = cfg_.version; hello.nonce_c = rand_hex(16);
     hello.caps = caps();
-    if (!ws->send_text(hello.dump())) return false;
+    if (!send_frame(hello)) return false;
     auto m = ws->read(64 * 1024);
-    auto ch = m ? proto::Frame::parse(*m) : std::nullopt;
+    auto ch = m ? decode_frame(*m, nullptr) : std::nullopt;
     if (!ch || ch->t != proto::TChallenge) throw Error("handshake: no challenge");
     last_rx = now_ms();
     proto::Frame pf;
     pf.t = proto::TProof;
     pf.sig = b64url_encode(es256_sign(st_.key, proto::proof_input(ch->nonce_g, hello.nonce_c, st_.tenant, st_.device_id)));
-    ws->send_text(pf.dump());
+    send_frame(pf);
     m = ws->read(64 * 1024);
-    auto rd = m ? proto::Frame::parse(*m) : std::nullopt;
+    auto rd = m ? decode_frame(*m, nullptr) : std::nullopt;
     if (!rd || rd->t != proto::TReady) throw Error("handshake: not ready (device revoked or unknown?)");
     last_rx = now_ms();
     ready = true;
@@ -787,15 +809,23 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
         proto::Frame cf;
         cf.t = proto::TCatalog;
         { std::lock_guard<std::mutex> l(mu_); cf.tools = local_tools_; }
-        ws->send_text(cf.dump());
+        send_frame(cf);
     }
 
     while (auto msg = ws->read(8u << 20)) {
         last_rx = now_ms();
-        auto f = proto::Frame::parse(*msg);
-        if (!f) continue;
+        bool proto_err = false;
+        auto f = decode_frame(*msg, &proto_err);
+        if (!f) {
+            if (dz_mode && proto_err) {
+                spdlog::warn("datazoo-link: closing session on invalid frame");
+                ws->abort();
+                break;
+            }
+            continue;
+        }
         if (f->t == proto::TReq) {
-            if (active_ >= 32) { ws->send_text(fail(f->id, "SERVER_BUSY", "desktop agent is busy").dump()); continue; }
+            if (active_ >= 32) { send_frame(fail(f->id, "SERVER_BUSY", "desktop agent is busy")); continue; }
             auto cancelled = std::make_shared<std::atomic<bool>>(false);
             bool inserted = false;
             {
@@ -803,13 +833,13 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
                 inserted = inflight_.emplace(f->id, cancelled).second;
             }
             if (!inserted) {
-                ws->send_text(fail(f->id, "SERVER_BUSY", "duplicate active request id").dump());
+                send_frame(fail(f->id, "SERVER_BUSY", "duplicate active request id"));
                 continue;
             }
             active_++;
-            // Capture shared_ptr<Core> and shared_ptr<WsClient> by value so detached workers can never UAF.
+            // Capture shared_ptr<Core>, shared_ptr<WsClient>, and shared_ptr<StreamIdMap> by value so detached workers never UAF.
             std::shared_ptr<Core> self = shared_from_this();
-            std::thread([self, f = *f, cancelled, w = ws] {
+            std::thread([self, f = *f, cancelled, w = ws, dz_mode, dz_streams] {
                 struct Cleanup {
                     std::shared_ptr<Core> a;
                     std::string id;
@@ -823,11 +853,24 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
                         a->active_--;
                     }
                 } cleanup{self, f.id, cancelled};
+                auto send_w = [w, dz_mode, dz_streams](const proto::Frame& out) -> bool {
+                    if (!dz_mode) return w->send_text(out.dump());
+                    try {
+                        for (const auto& raw : dz_wire::encode_wire(out, *dz_streams)) {
+                            if (!w->send_text(raw)) return false;
+                        }
+                        return true;
+                    } catch (const std::exception& e) {
+                        spdlog::warn("datazoo-link encode failed ({}): {}", out.t, e.what());
+                        return false;
+                    }
+                };
                 try {
-                    Outcome o = self->serve(f, cancelled, [w](const proto::Frame& ev) { w->send_text(ev.dump()); });
+                    Outcome o = self->serve(f, cancelled, send_w);
                     // also after a cancel: a gateway that waits for it learns which steps ran; others ignore the late reply
-                    w->send_text(o.res.dump());
-                    for (auto& t : o.trail) w->send_text(t.dump());  // the record follows the answer
+                    send_w(o.res);
+                    for (auto& t : o.trail) send_w(t);  // the record follows the answer
+                    if (dz_mode) dz_streams->erase_req(f.id);
                     // After replying SERVER_BUSY on a recovered clock, close to reconnect and fetch pending controls.
                     if (self->ready_control_pending_.load() && self->clock_skew_.load() == 0) {
                         spdlog::info("reconnecting link to apply pending ready control frames after clock recovery");
@@ -835,15 +878,34 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
                     }
                 } catch (const std::exception& e) {
                     spdlog::warn("request handler failed ({}): {}", f.id, e.what());
-                    w->send_text(fail(f.id, "LOCAL_ERROR", "desktop failed to process request").dump());
+                    send_w(fail(f.id, "LOCAL_ERROR", "desktop failed to process request"));
+                    if (dz_mode) dz_streams->erase_req(f.id);
                 } catch (...) {
                     spdlog::warn("request handler failed ({}): unknown error", f.id);
-                    w->send_text(fail(f.id, "LOCAL_ERROR", "desktop failed to process request").dump());
+                    send_w(fail(f.id, "LOCAL_ERROR", "desktop failed to process request"));
+                    if (dz_mode) dz_streams->erase_req(f.id);
                 }
             }).detach();
         } else if (f->t == proto::TCancel) {
-            std::lock_guard<std::mutex> l(mu_);
-            if (auto i = inflight_.find(f->id); i != inflight_.end()) *i->second = true;
+            bool found = false;
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                if (auto i = inflight_.find(f->id); i != inflight_.end()) {
+                    *i->second = true;
+                    found = true;
+                }
+            }
+            if (dz_mode) {
+                proto::Frame ack;
+                ack.t = dz_wire::kTypeCancelAck;
+                ack.id = f->id;
+                ack.kind = found ? "cancelled" : "already_done";
+                send_frame(ack);
+            }
+        } else if (f->t == proto::TPing) {
+            proto::Frame pong;
+            pong.t = proto::TPong;
+            send_frame(pong);
         } else if (f->t == proto::TTrail || f->t == proto::TPolicy) {
             bool saw_skew = false;
             apply_control_frame(*f, &saw_skew, nullptr);

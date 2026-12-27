@@ -6,6 +6,7 @@ set(LIBFFL_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/src/proxy.cpp
   ${CMAKE_CURRENT_LIST_DIR}/src/http_client.cpp
   ${CMAKE_CURRENT_LIST_DIR}/src/proto.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/src/dz_wire.cpp
   ${CMAKE_CURRENT_LIST_DIR}/src/policy.cpp
   ${CMAKE_CURRENT_LIST_DIR}/src/assertion.cpp
   ${CMAKE_CURRENT_LIST_DIR}/src/link_pair.cpp
