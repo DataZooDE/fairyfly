@@ -326,7 +326,7 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
         bool record = false;
         StepRequest sr;
         std::string withheld;
-        if (cfg_.recorder && req.trail.is_object()) {
+        if (cfg_.recorder) {
             bool blur_policy = true;
             std::string mode_policy = "every";
             {
@@ -337,7 +337,12 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
             }
             if (record) {
                 sr.request_id = req.id; sr.tool = tool; sr.args = args; sr.info = info;
-                sr.shots = req.trail.contains("shots") && req.trail["shots"].is_boolean() && req.trail["shots"].get<bool>();
+                if (req.trail.is_object()) {
+                    sr.shots = req.trail.contains("shots") && req.trail["shots"].is_boolean() && req.trail["shots"].get<bool>();
+                } else {
+                    // Signed trail policy is ON even if unsigned req.trail was stripped: fall back to signed policy!
+                    sr.shots = (mode_policy == "every") || (mode_policy == "changes" && change);
+                }
                 // Enforce signed trail mode locally so an unsigned req.trail cannot escalate shots under mode="changes".
                 if (mode_policy == "changes" && !change) sr.shots = false;
                 // either says blur: blur (a policy change racing a call errs on the private side)
@@ -500,11 +505,12 @@ bool Agent::handle_control_frame(const proto::Frame& f) {
             json verified = ver_.verify_control(sig, type, st_.device_id, sess, req_sess);
             apply_fn(verified);
             return true;
+        } catch (const assertion::ClockSkew& e) {
+            spdlog::warn("control frame {} rejected: {}", type, e.what());
+            report_clock_skew(e.offset_s);
+            return false;
         } catch (const Error& e) {
             spdlog::warn("control frame {} rejected: {}", type, e.what());
-            if (std::string(e.what()).find("issued in the future") != std::string::npos) {
-                report_clock_skew(assertion::kFutureLeewaySec + 1);
-            }
             return false;
         }
     };
@@ -628,7 +634,7 @@ void Agent::run(const std::atomic<bool>& stop) {
 }
 
 bool Agent::session(const std::atomic<bool>& stop) {
-    auto ws = WsClient::connect(st_.link_url, proto::kSubprotocol, 15000);
+    std::shared_ptr<WsClient> ws = WsClient::connect(st_.link_url, proto::kSubprotocol, 15000);
     std::atomic<int64_t> last_rx{now_ms()};
     std::atomic<bool> ready{false}, done{false};
     const int64_t t0 = now_ms();
@@ -675,14 +681,30 @@ bool Agent::session(const std::atomic<bool>& stop) {
     struct ClearSession {
         Agent& a;
         ~ClearSession() {
-            std::lock_guard<std::mutex> l(a.mu_);
-            a.session_hash_.clear();
-            a.negotiated_bind_ = false;
-            a.negotiated_signed_ctl_ = false;
+            std::string old_sid;
+            {
+                std::lock_guard<std::mutex> l(a.mu_);
+                old_sid = std::move(a.session_hash_);
+                a.session_hash_.clear();
+                a.negotiated_bind_ = false;
+                a.negotiated_signed_ctl_ = false;
+                // Cancel all inflight calls when the session exits so workers unwind promptly.
+                for (auto& [_, flag] : a.inflight_) *flag = true;
+            }
+            a.ver_.clear_session_control(old_sid);
         }
     } clear_session{*this};
     spdlog::info("link up: device={} gateway={}", st_.device_id, st_.link_url);
-    handle_control_frame(*rd);  // verifies trail_sig / policy_sig before applying; fail-safe ignores unsigned
+    if ((!rd->trail.is_null() || !rd->trail_sig.empty() || !rd->policy.is_null() || !rd->policy_sig.empty()) &&
+        (cfg_.require_signed_control || !rd->trail_sig.empty() || !rd->policy_sig.empty())) {
+        if (!handle_control_frame(*rd)) {
+            spdlog::warn("handshake: ready control frame failed verification (fail-closed)");
+            if (cfg_.require_signed_control && !rd->trail_sig.empty())
+                throw Error("handshake: ready trail signature verification failed");
+        }
+    } else {
+        handle_control_frame(*rd);
+    }
 
     if (refresh_local() && cfg_.publish_catalog) {
         proto::Frame cf;
@@ -700,7 +722,8 @@ bool Agent::session(const std::atomic<bool>& stop) {
             auto cancelled = std::make_shared<std::atomic<bool>>(false);
             { std::lock_guard<std::mutex> l(mu_); inflight_[f->id] = cancelled; }
             active_++;
-            std::thread([this, f = *f, cancelled, w = ws.get()] {
+            // Capture shared_ptr<WsClient> by value so detached workers never UAF if session() exits early.
+            std::thread([this, f = *f, cancelled, w = ws] {
                 struct Cleanup {
                     Agent& a;
                     std::string id;

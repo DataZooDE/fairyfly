@@ -75,6 +75,8 @@ public:
     // optional session hash, and monotonic freshness/replay. Returns the verified body JSON. Throws ffy::Error.
     nlohmann::json verify_control(const std::string& token, const std::string& expected_type, const std::string& device_id,
                                   const std::string& expected_session = {}, bool require_session = false);
+    // Prunes session-scoped control ordering state when a WebSocket session closes.
+    void clear_session_control(const std::string& sid);
     int64_t (*now_fn)() = &now_unix;
 
 private:

@@ -151,7 +151,9 @@ nlohmann::json Verifier::verify_control(const std::string& token, const std::str
     // Freshness check aligned with assertion tolerance prevents silent control-frame drops at 61-89s skew.
     const int64_t now = now_fn();
     const int64_t ts_sec = ts_ms / 1000;
-    if (ts_sec > now + kFutureLeewaySec) throw Error("control: issued in the future");
+    const int64_t off = ts_sec - now;
+    if (ts_sec > now + kFutureLeewaySec)
+        throw ClockSkew(off, "control: issued in the future: desktop clock " + std::to_string(off) + " s behind the gateway");
     if (ts_sec < now - kFutureLeewaySec) throw Error("control: stale frame");
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -160,10 +162,23 @@ nlohmann::json Verifier::verify_control(const std::string& token, const std::str
         for (auto it = seen.begin(); it != seen.end();) it = it->second < ts_ms - kSeenKeepSec * 1000 ? seen.erase(it) : std::next(it);
         if (!seen.emplace(jti, ts_ms).second) throw Error("control: replay");
         auto it = last_ctl_ms_.find(scope);
-        if (it != last_ctl_ms_.end() && ts_ms < it->second) throw Error("control: stale frame (rollback rejected)");
+        if (it != last_ctl_ms_.end() && ts_ms <= it->second) throw Error("control: stale frame (rollback rejected)");
         last_ctl_ms_[scope] = ts_ms;
     }
     return j["body"];
+}
+
+void Verifier::clear_session_control(const std::string& sid) {
+    if (sid.empty()) return;
+    std::lock_guard<std::mutex> lk(mu_);
+    const std::string suffix = "|" + sid;
+    for (auto it = last_ctl_ms_.begin(); it != last_ctl_ms_.end();) {
+        if (it->first.size() >= suffix.size() &&
+            it->first.compare(it->first.size() - suffix.size(), suffix.size(), suffix) == 0)
+            it = last_ctl_ms_.erase(it);
+        else
+            ++it;
+    }
 }
 
 }  // namespace ffy::assertion

@@ -56,13 +56,21 @@ PairingDisplay PairingClient::start() {
     if (link_pid != pid_ || link_secret.empty())
         throw Error("pairing: mismatched pairing id or missing secret in link");
     link = base_ + "/p#" + link_pid + "." + link_secret + "." + desktop_key_tp_;
-    // S6a: bind the 6-digit match number to the desktop's own key thumbprint when match_nonce is provided
-    // so both QR and manual-code pairing fail with WRONG_NUMBER if a proxy swapped the key in /pair/start.
+    // S6a: verify signed ffl-start+jwt attestation against pinned trust root before displaying code/match,
+    // closing both stripped match_nonce and ground match_nonce' attacks on manual-code pairing.
+    auto verified_start = verify_bootstrap_attestation(j.value("start_attestation", std::string()), "ffl-start+jwt", desktop_key_tp_, trust_);
+    std::string shown_code = j.value("code", "");
     std::string shown_match = j.value("match", "");
-    if (const std::string mn = j.value("match_nonce", ""); !mn.empty()) {
+    if (verified_start) {
+        const auto& vs = *verified_start;
+        if (vs.value("pid", std::string()) != pid_) throw Error("pairing: start attestation pid mismatch");
+        shown_code = vs.value("code", std::string());
+        shown_match = vs.value("match", std::string());
+        if (shown_code.empty() || shown_match.empty()) throw Error("pairing: malformed start attestation");
+    } else if (const std::string mn = j.value("match_nonce", ""); !mn.empty()) {
         shown_match = proto::derive_pairing_match(mn, pid_, desktop_key_tp_);
     }
-    return {link, j.value("code", ""), shown_match, j.value("expires_in", 0)};
+    return {link, shown_code, shown_match, j.value("expires_in", 0)};
 }
 
 std::optional<State> PairingClient::collect(const std::string& pid, const PKey& key) {

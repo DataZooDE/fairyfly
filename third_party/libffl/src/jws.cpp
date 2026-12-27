@@ -258,9 +258,13 @@ void write_jcs(std::string& out, const json& v) {
     } else if (v.is_boolean()) {
         out += v.get<bool>() ? "true" : "false";
     } else if (v.is_number_unsigned()) {
-        out += std::to_string(v.get<uint64_t>());
+        const uint64_t u = v.get<uint64_t>();
+        if (u > (1ULL << 53)) throw Error("JCS: integer exceeds IEEE 754 safe range (2^53)");
+        out += std::to_string(u);
     } else if (v.is_number_integer()) {
-        out += std::to_string(v.get<int64_t>());
+        const int64_t iv = v.get<int64_t>();
+        if (iv > (1LL << 53) || iv < -(1LL << 53)) throw Error("JCS: integer exceeds IEEE 754 safe range (+/-2^53)");
+        out += std::to_string(iv);
     } else if (v.is_number_float()) {
         append_jcs_number(out, v.get<double>());
     } else if (v.is_string()) {

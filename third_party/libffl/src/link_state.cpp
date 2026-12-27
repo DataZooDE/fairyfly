@@ -25,7 +25,8 @@ bool is_hosted_saas_url(const std::string& base_url) {
     if (base_url.empty()) return false;
     try {
         auto u = parse_url(base_url);
-        const std::string h = lower(u.host);
+        std::string h = lower(u.host);
+        while (!h.empty() && h.back() == '.') h.pop_back();  // defeat trailing-dot bypass (e.g. fairyfly.io.)
         return h == "app.fairyfly.io" || h == "app.fairyfly.de" || h == "app.fairyfly.app" ||
                h == "fairyfly.io" || h == "fairyfly.de" || h == "fairyfly.app" ||
                (h.size() > 12 && h.compare(h.size() - 12, 12, ".fairyfly.io") == 0) ||
@@ -162,32 +163,34 @@ std::optional<nlohmann::json> verify_bootstrap_attestation(const std::string& at
                     (off < 0 ? "ahead of" : "behind") + " the gateway's; sync the system clock and try again");
     }
 
-    // Validate link_url scheme (wss:// or loopback ws:// only).
-    const std::string link_url = claims.value("link_url", std::string());
-    if (link_url.empty()) throw Error("bootstrap attestation: missing link_url");
-    try {
-        Url u = parse_url(link_url);
-        const bool is_loopback = u.host == "127.0.0.1" || iequals(u.host, "localhost") || u.host == "[::1]";
-        if (u.scheme != "wss" && !(u.scheme == "ws" && is_loopback))
-            throw Error("bootstrap attestation: insecure link_url scheme");
-    } catch (const Error&) {
-        throw Error("bootstrap attestation: invalid or insecure link_url");
-    }
-
-    // Validate non-empty gateway_keys and enforce disjointness from separate offline root_key.
-    if (!claims.contains("gateway_keys") || !claims["gateway_keys"].is_array() || claims["gateway_keys"].empty())
-        throw Error("bootstrap attestation: missing gateway_keys");
-    std::string sep_root_tp;
-    if (claims.contains("root_key") && claims["root_key"].is_object()) {
-        try { sep_root_tp = thumbprint(Jwk::from_json(claims["root_key"]).ec()); } catch (const Error&) {
-            throw Error("bootstrap attestation: invalid root_key");
+    // Validate link_url and gateway_keys for pairing/enrolment attestations (ffl-start+jwt omits them).
+    if (expected_typ != "ffl-start+jwt") {
+        const std::string link_url = claims.value("link_url", std::string());
+        if (link_url.empty()) throw Error("bootstrap attestation: missing link_url");
+        try {
+            Url u = parse_url(link_url);
+            const bool is_loopback = u.host == "127.0.0.1" || iequals(u.host, "localhost") || u.host == "[::1]";
+            if (u.scheme != "wss" && !(u.scheme == "ws" && is_loopback))
+                throw Error("bootstrap attestation: insecure link_url scheme");
+        } catch (const Error&) {
+            throw Error("bootstrap attestation: invalid or insecure link_url");
         }
-    }
-    for (const auto& gk : claims["gateway_keys"]) {
-        if (!gk.is_object()) throw Error("bootstrap attestation: invalid gateway_key entry");
-        const std::string gtp = thumbprint(Jwk::from_json(gk).ec());
-        if (!sep_root_tp.empty() && ct_equal_str(gtp, sep_root_tp))
-            throw Error("bootstrap attestation: offline root key must not be used as online gateway key");
+
+        // Validate non-empty gateway_keys and enforce disjointness from separate offline root_key.
+        if (!claims.contains("gateway_keys") || !claims["gateway_keys"].is_array() || claims["gateway_keys"].empty())
+            throw Error("bootstrap attestation: missing gateway_keys");
+        std::string sep_root_tp;
+        if (claims.contains("root_key") && claims["root_key"].is_object()) {
+            try { sep_root_tp = thumbprint(Jwk::from_json(claims["root_key"]).ec()); } catch (const Error&) {
+                throw Error("bootstrap attestation: invalid root_key");
+            }
+        }
+        for (const auto& gk : claims["gateway_keys"]) {
+            if (!gk.is_object()) throw Error("bootstrap attestation: invalid gateway_key entry");
+            const std::string gtp = thumbprint(Jwk::from_json(gk).ec());
+            if (!sep_root_tp.empty() && ct_equal_str(gtp, sep_root_tp))
+                throw Error("bootstrap attestation: offline root key must not be used as online gateway key");
+        }
     }
     return claims;
 }

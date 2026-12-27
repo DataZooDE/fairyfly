@@ -1142,7 +1142,7 @@ TEST_CASE("trail agent: with fairyfly's recorder a recorded call yields a step f
     AgentRig rig;
     // the desktop announces the trail, blurring, that it reports approval decisions (gateway #121) and that it applies
     // the organisation's approval policy (gateway #131)
-    CHECK(rig.agent->caps() == std::vector<std::string>{"trail/1", "trail-blur/1", "approval/1", "approval-policy/1"});
+    CHECK(rig.agent->caps() == std::vector<std::string>{"trail/1", "trail-blur/1", "approval/1", "approval-policy/1", "assertion-bind/1", "signed-control/1"});
     const json per_call = {{"v", 1}, {"shots", true}, {"blur", true}};
 
     // without the policy: no recording, whatever the request says

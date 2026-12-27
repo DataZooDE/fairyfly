@@ -24,9 +24,9 @@ extern char** environ;
 namespace ffy::link {
 
 State enrol(const std::string& gateway_base, const std::string& id_token, const std::string& host, const std::string& version,
-            const TrustConfig& trust) {
+            const TrustConfig& trust, const PKey& existing_key) {
     State st;
-    st.key = ec_generate();
+    st.key = existing_key ? existing_key : ec_generate();
     const std::string expected_tp = thumbprint(st.key);
     nlohmann::json body = {{"key", jwk_from_ec(st.key).to_json()}, {"host", host}, {"version", version}};
     HttpRequest r;
@@ -71,7 +71,7 @@ State enrol(const std::string& gateway_base, const std::string& id_token, const 
 }
 
 std::string google_login(const std::string& client_id, const std::string& client_secret, const std::function<void(const std::string&)>& open_url,
-                         const std::string& auth_endpoint, const std::string& token_endpoint) {
+                         const std::string& auth_endpoint, const std::string& token_endpoint, const std::string& nonce) {
     // loopback redirect (RFC 8252): a one-shot listener on 127.0.0.1 with an OS-chosen port
     httplib::Server cb;
     int port = cb.bind_to_any_port("127.0.0.1");
@@ -82,6 +82,7 @@ std::string google_login(const std::string& client_id, const std::string& client
     std::string url = auth_endpoint + "?client_id=" + url_encode(client_id) + "&redirect_uri=" + url_encode(redirect) +
                       "&response_type=code&scope=" + url_encode("openid email") + "&code_challenge=" + challenge +
                       "&code_challenge_method=S256&state=" + state + "&prompt=select_account";
+    if (!nonce.empty()) url += "&nonce=" + url_encode(nonce);
 
     std::promise<std::string> code_p;
     auto code_f = code_p.get_future();
