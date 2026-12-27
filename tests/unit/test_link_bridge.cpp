@@ -14,6 +14,7 @@
 #include "include/command_table.h"
 #include "include/link/link_call.h"
 #include "assertion.hpp"
+#include "jws.hpp"
 #include "signer.hpp"
 
 using fairyfly::link::MainThreadTools;
@@ -175,6 +176,8 @@ TEST_CASE("link bridge: a signed call from the gateway reaches the dispatcher on
     c.iss = "ffy-gateway"; c.aud = "dev_1"; c.tenant = "acme"; c.sub = "lee@acme.example"; c.jti = ffy::rand_hex(8); c.client = "claude";
     c.iat = ffy::now_unix(); c.exp = c.iat + 60; c.req = "inst.1";
     c.grants.tools = {"screen"};
+    c.tool = "gui_screen_read";
+    c.args_sha256 = ffy::jws::args_sha256(json::object());
     ffy::proto::Frame f;
     f.t = ffy::proto::TReq; f.id = c.req; f.assertion = ffy::assertion::sign(gw, c);
     f.rpc = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", {{"name", "gui_screen_read"}, {"arguments", json::object()}}}};
@@ -258,6 +261,8 @@ TEST_CASE("link bridge: gui_popup_close asks for approval only when it confirms 
         c.grants.tools = {"gui_batch", "gui_popup_close"};
         c.grants.allow_write = true;
         c.grants.approval = "device";
+        c.tool = tool;
+        c.args_sha256 = ffy::jws::args_sha256(args);
         ffy::proto::Frame f;
         f.t = ffy::proto::TReq; f.id = c.req; f.assertion = ffy::assertion::sign(gw, c);
         f.rpc = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", {{"name", tool}, {"arguments", args}}}};
@@ -320,6 +325,8 @@ TEST_CASE("link bridge: the administrator's \"Always ask at the desktop\" asks e
         c.grants.tools = {"gui_key_send"};
         c.grants.allow_write = true;
         c.grants.approval = approval_setting;
+        c.tool = "gui_key_send";
+        c.args_sha256 = ffy::jws::args_sha256({{"vkey", 11}});
         ffy::proto::Frame f;
         f.t = ffy::proto::TReq; f.id = c.req; f.assertion = ffy::assertion::sign(gw, c);
         f.rpc = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", {{"name", "gui_key_send"}, {"arguments", {{"vkey", 11}}}}}};
@@ -423,6 +430,8 @@ TEST_CASE("link bridge: a change approved at the desktop runs after a stale defa
     c.grants.tools = {"gui_key_send"};
     c.grants.allow_write = true;
     c.grants.approval = "device";
+    c.tool = "gui_key_send";
+    c.args_sha256 = ffy::jws::args_sha256({{"key", "f11"}});
     ffy::proto::Frame f;
     f.t = ffy::proto::TReq; f.id = c.req; f.assertion = ffy::assertion::sign(gw, c);
     f.rpc = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", {{"name", "gui_key_send"}, {"arguments", {{"key", "f11"}}}}}};
@@ -461,6 +470,8 @@ TEST_CASE("link bridge: a desktop clock 346 s behind is refused as clock skew, w
     c.iss = "ffy-gateway"; c.aud = "dev_1"; c.tenant = "acme"; c.sub = "lee@acme.example"; c.jti = ffy::rand_hex(8); c.client = "claude";
     c.iat = ffy::now_unix() + 346; c.exp = c.iat + 60; c.req = "inst.skew";   // the gateway's clock, 346 s ahead of ours
     c.grants.tools = {"screen"};
+    c.tool = "gui_screen_read";
+    c.args_sha256 = ffy::jws::args_sha256(json::object());
     ffy::proto::Frame f;
     f.t = ffy::proto::TReq; f.id = c.req; f.assertion = ffy::assertion::sign(gw, c);
     f.rpc = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", {{"name", "gui_screen_read"}, {"arguments", json::object()}}}};
@@ -485,6 +496,8 @@ TEST_CASE("link bridge: an assertion that arrives after it expired is ASSERTION_
     c.iss = "ffy-gateway"; c.aud = "dev_1"; c.tenant = "acme"; c.sub = "lee@acme.example"; c.jti = ffy::rand_hex(8); c.client = "claude";
     c.iat = ffy::now_unix() - 300; c.exp = c.iat + 60; c.req = "inst.late";
     c.grants.tools = {"screen"};
+    c.tool = "gui_screen_read";
+    c.args_sha256 = ffy::jws::args_sha256(json::object());
     ffy::proto::Frame f;
     f.t = ffy::proto::TReq; f.id = c.req; f.assertion = ffy::assertion::sign(gw, c);
     f.rpc = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", {{"name", "gui_screen_read"}, {"arguments", json::object()}}}};

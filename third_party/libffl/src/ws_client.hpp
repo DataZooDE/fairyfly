@@ -16,6 +16,7 @@ public:
     std::optional<std::string> read(size_t max_bytes);  // nullopt on close/error
     void abort();
     void close();
+    const std::string& subprotocol() const;
 
 private:
     struct Impl;

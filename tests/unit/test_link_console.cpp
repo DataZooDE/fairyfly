@@ -202,14 +202,21 @@ struct FakePairing {
     std::mutex mu;
     std::condition_variable cv;
     bool release_start = false;   // /pair/start answers once the test allows it
+    std::string last_key_tp;
     std::atomic<int> collects{0};
     json collect_result;          // empty: pending (202)
 
     FakePairing() {
-        server.Post("/pair/start", [this](const httplib::Request&, httplib::Response& res) {
+        server.Post("/pair/start", [this](const httplib::Request& req, httplib::Response& res) {
+            std::string tp;
+            if (auto body = json::parse(req.body, nullptr, false); body.is_object() && body.contains("key")) {
+                try { tp = ffy::thumbprint(ffy::Jwk::from_json(body["key"]).ec()); } catch (...) {}
+            }
             std::unique_lock<std::mutex> l(mu);
+            last_key_tp = tp;
             cv.wait_for(l, std::chrono::seconds(10), [this] { return release_start; });
-            res.set_content(json{{"pid", "p1"}, {"link", kLink}, {"code", "QX7-K9M"}, {"match", "42"}, {"expires_in", 600}}.dump(), "application/json");
+            const std::string link = url() + "/p#p1.Zk3vQ9xT2mLr7NwB5yHc1sEa";
+            res.set_content(json{{"pid", "p1"}, {"link", link}, {"code", "QX7-K9M"}, {"match", "42"}, {"expires_in", 600}}.dump(), "application/json");
         });
         server.Post("/pair/collect", [this](const httplib::Request&, httplib::Response& res) {
             collects++;
@@ -218,6 +225,10 @@ struct FakePairing {
         });
         port = server.bind_to_any_port("127.0.0.1");
         thread = std::thread([this] { server.listen_after_bind(); });
+    }
+    std::string expected_link() {
+        std::lock_guard<std::mutex> l(mu);
+        return url() + "/p#p1.Zk3vQ9xT2mLr7NwB5yHc1sEa." + last_key_tp;
     }
     ~FakePairing() {
         { std::lock_guard<std::mutex> l(mu); release_start = true; }
@@ -267,12 +278,13 @@ TEST_CASE("link pair: says it is contacting the gateway before the gateway answe
     fairyfly::Result result;
     std::atomic<bool> done{false};
     std::thread t([&] { result = link_pair(o, io); done = true; });
+    struct JoinGuard { std::atomic<bool>& s; std::thread& th; ~JoinGuard() { s = true; if (th.joinable()) th.join(); } } join{stop, t};
 
     REQUIRE(buf.wait_for("Contacting " + gw.url() + "\xE2\x80\xA6", std::chrono::seconds(5)));  // while /pair/start still waits
     CHECK(buf.text().find("QX7-K9M") == std::string::npos);
     gw.release();
     REQUIRE(buf.wait_for("Number to type on the phone: 42", std::chrono::seconds(5)));
-    CHECK(decode_screen(buf.text()) == kLink);
+    CHECK(decode_screen(buf.text()) == gw.expected_link());
     REQUIRE(buf.wait_for("Ctrl+C", std::chrono::seconds(1)));
 
     const auto pressed = std::chrono::steady_clock::now();
@@ -299,6 +311,7 @@ TEST_CASE("link pair: Ctrl+C while the gateway has not answered yet stops it pro
     fairyfly::Result result;
     std::atomic<bool> done{false};
     std::thread t([&] { result = link_pair(o, PairIo{&out, &in, &stop}); done = true; });
+    struct JoinGuard { std::atomic<bool>& s; std::thread& th; ~JoinGuard() { s = true; if (th.joinable()) th.join(); } } join{stop, t};
     REQUIRE(buf.wait_for("Contacting", std::chrono::seconds(5)));
     const auto pressed = std::chrono::steady_clock::now();
     stop = true;
@@ -364,7 +377,7 @@ TEST_CASE("link pair: a window gets the gateway, the code and the number, and th
     CHECK(shown.gateway == gw.url());
     CHECK(shown.code == "QX7-K9M");
     CHECK(shown.match == "42");   // two digits stay as they are; six are grouped (format_pairing_number)
-    CHECK(shown.link == kLink);
+    CHECK(shown.link == gw.expected_link());
     CHECK(shown.expires_in == 600);
     CHECK(shown.qr.size > 0);
     CHECK_THAT(asked, StartsWith("This desktop will act for pat@acme.example"));
@@ -435,6 +448,7 @@ TEST_CASE("link pair: asks for the address with https://fairyfly.io prefilled; a
     fairyfly::Result result;
     std::atomic<bool> done{false};
     std::thread t([&] { result = link_pair(o, PairIo{&out, &in, &stop}); done = true; });
+    struct JoinGuard { std::atomic<bool>& s; std::thread& th; ~JoinGuard() { s = true; if (th.joinable()) th.join(); } } join{stop, t};
     REQUIRE(buf.wait_for("Contacting " + gw.url(), std::chrono::seconds(5)));
     CHECK_THAT(buf.text(), ContainsSubstring("[https://fairyfly.io]"));
     stop = true;

@@ -16,6 +16,7 @@ namespace ffy {
 
 struct WsClient::Impl {
     std::unique_ptr<httplib::ws::WebSocketClient> ws;
+    std::string subprotocol;
     std::atomic<bool> aborted{false};
     std::atomic<bool> closed{false};
 };
@@ -61,9 +62,12 @@ std::unique_ptr<WsClient> WsClient::connect(const std::string& url, const std::s
         throw Error("websocket connect " + url + ": " + why);
     }
     // from now on reads poll in short slices so abort()/close() from another thread take effect promptly
+    im->subprotocol = im->ws->subprotocol();
     im->ws->set_read_timeout(std::chrono::milliseconds(200));
     return std::unique_ptr<WsClient>(new WsClient(std::move(im)));
 }
+
+const std::string& WsClient::subprotocol() const { return impl_->subprotocol; }
 
 bool WsClient::send_text(const std::string& s) {
     if (impl_->aborted || !impl_->ws->is_open()) return false;

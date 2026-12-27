@@ -115,9 +115,12 @@ find_package(fmt CONFIG REQUIRED)
 find_package(yaml-cpp CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)  # libffl: TLS to the cloud gateway, ES256 verification of call assertions
 
+# Vendored datazoo-link (Layer 1 core synced via scripts/sync_datazoo_link.py - do not edit the copy):
+add_subdirectory(${CMAKE_SOURCE_DIR}/third_party/datazoo-link/datazoo-link-core)
+
 # libffl (third_party/libffl, vendored from the gateway with scripts/sync_libffl.py - do not edit the copy):
 # ffl/1 link protocol, call assertion verification, pairing, DPAPI-protected device state, the link agent.
-# Shared with the gateway so protocol and verification cannot drift (D10).
+# Reuses datazoo::link_core for strict JSON / RFC 8785 JCS / JWS (Phase 5).
 include(${CMAKE_SOURCE_DIR}/third_party/libffl/SOURCES.cmake)
 add_library(ffl STATIC ${LIBFFL_SOURCES})
 target_include_directories(ffl PUBLIC ${CMAKE_SOURCE_DIR}/third_party/libffl/src)
@@ -128,7 +131,7 @@ target_include_directories(ffl SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/third_party/lib
 # connection".
 target_compile_definitions(ffl PUBLIC CPPHTTPLIB_OPENSSL_SUPPORT CPPHTTPLIB_TCP_NODELAY=true
                                       CPPHTTPLIB_WEBSOCKET_MAX_PAYLOAD_LENGTH=8454144 CPPHTTPLIB_HEADER_MAX_LENGTH=65536)
-target_link_libraries(ffl PUBLIC OpenSSL::SSL OpenSSL::Crypto nlohmann_json::nlohmann_json yaml-cpp::yaml-cpp spdlog::spdlog)
+target_link_libraries(ffl PUBLIC datazoo::link_core OpenSSL::SSL OpenSSL::Crypto nlohmann_json::nlohmann_json yaml-cpp::yaml-cpp spdlog::spdlog)
 if(WIN32)
     target_link_libraries(ffl PUBLIC ws2_32 mswsock crypt32 user32 shell32)
 endif()

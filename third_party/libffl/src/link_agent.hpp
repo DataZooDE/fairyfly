@@ -118,6 +118,12 @@ struct AgentConfig {
     // The desktop clock's offset to the gateway (s, > 0 = behind) when an assertion was refused for clock skew, and 0
     // once an assertion verifies again; called only on a change. For the tray: the person must fix the clock.
     std::function<void(int64_t offset_s)> on_clock_skew;
+    // S6b: require tool + JCS args_sha256 in every assertion (default true: never downgraded by unsigned ready.caps)
+    bool require_assertion_binding = true;
+    // S6c: require gateway-signed ES256 JWS (trail_sig/policy_sig) on trail and policy frames (fail-safe default: true)
+    bool require_signed_control = true;
+    // Phase 5: preferred WebSocket subprotocol offer (defaults to datazoo-link.v1 with automatic ffl.v1 fallback).
+    std::string subprotocol = "datazoo-link.v1, ffl.v1";
 };
 
 class Agent {
@@ -137,48 +143,23 @@ public:
     Outcome serve(const proto::Frame& req, std::shared_ptr<const std::atomic<bool>> cancel = nullptr,
                   const std::function<void(const proto::Frame&)>& send = nullptr);
     proto::Frame process(const proto::Frame& req, std::shared_ptr<const std::atomic<bool>> cancel = nullptr) { return serve(req, std::move(cancel)).res; }
+    // Verifies and applies a trail or policy control frame from the wire (S6c). Returns true if applied.
+    bool handle_control_frame(const proto::Frame& f);
     // ready.trail and trail frames: the policy this desktop runs under (tells the recorder to show the notice)
     void set_trail_policy(const proto::TrailPolicy& p);
     // ready.policy and policy frames: the organisation's link policy (approval model v2). Tells the Approver
     // (Approver::approval_enforced) on the first call and whenever approval_enforced changes; a gateway that sends
     // none reads as not enforced. Every change is decided under the stricter of this and the call's own grant.
     void set_link_policy(const proto::LinkPolicy& p);
-    bool approval_enforced() const { return enforced_.load(); }  // the last pushed setting (a tray may poll it)
-    bool sap_startup_allowed() const { return startup_allowed_.load(); }
+    bool approval_enforced() const;  // the last pushed setting (a tray may poll it)
+    bool sap_startup_allowed() const;
     std::vector<std::string> caps() const;  // what hello announces
     bool judges_popups() const;  // kCapPopupGuard: local_judges_popups where the local guard surely runs
     bool refresh_local();  // reads the local tool catalog; false if fairyfly is unreachable
 
 private:
-    struct LocalTool { bool destructive = false; };
-    bool session(const std::atomic<bool>& stop);
-    ApprovalResult approved(const assertion::Claims& c, const std::string& tool, const nlohmann::json& args, bool enforced, bool without_asking);
-    nlohmann::json call_local(const std::string& method, const nlohmann::json& params, int timeout_ms, const CallInfo& info = {});
-
-    State st_;
-    AgentConfig cfg_;
-    assertion::Verifier ver_;
-    std::mutex mu_;
-    std::mutex local_mu_;
-    std::condition_variable local_cv_;
-    int local_busy_ = 0;
-    std::map<std::string, LocalTool> local_;
-    nlohmann::json local_tools_ = nlohmann::json::array();
-    std::shared_ptr<LocalTools> tools_;
-    std::map<std::string, int64_t> approved_until_;  // a yes covers further changes of that assistant + account until then
-    std::map<std::string, std::shared_ptr<std::atomic<bool>>> inflight_;
-    std::atomic<int> active_{0};
-    std::atomic<int64_t> clock_skew_{0};  // last value reported to cfg_.on_clock_skew
-    std::atomic<int> expired_in_a_row_{0};  // consecutive expired assertions: from kExpiredAsSkew on, likely the clock
-    void report_clock_skew(int64_t offset_s);
-    static constexpr int kExpiredAsSkew = 3;
-    proto::TrailPolicy trail_;  // guarded by mu_
-    std::atomic<bool> enforced_{false};  // LinkPolicy::approval_enforced, as last pushed
-    int told_without_ = -1;               // LinkPolicy::changes_without_asking, as last told to the Approver
-    std::atomic<bool> startup_allowed_{false};
-    std::mutex policy_mu_;               // orders set_link_policy calls and what the Approver is told
-    int told_ = -1;                      // what the Approver was last told (-1: nothing yet); guarded by policy_mu_
-    std::vector<proto::Frame> trail_frames(const StepRequest& s, StepRecord rec);
+    struct Core;
+    std::shared_ptr<Core> core_;
 };
 
 }  // namespace ffy::link

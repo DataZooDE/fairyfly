@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "crypto.hpp"
+#include "jws.hpp"
 #include "util.hpp"
 
 namespace ffy::proto {
@@ -26,6 +27,8 @@ std::string Frame::dump() const {
     if (!trail.is_null()) j["trail"] = trail;
     if (!step.is_null()) j["step"] = step;
     if (!policy.is_null()) j["policy"] = policy;
+    put("trail_sig", trail_sig);
+    put("policy_sig", policy_sig);
     put("data", data);
     put("approval", approval);
     if (t == TShot) {
@@ -36,8 +39,9 @@ std::string Frame::dump() const {
 }
 
 std::optional<Frame> Frame::parse(const std::string& text) {
-    auto j = nlohmann::json::parse(text, nullptr, false);
-    if (!j.is_object() || !j.contains("t") || !j["t"].is_string()) return std::nullopt;
+    auto parsed = jws::parse_strict_nothrow(text);
+    if (!parsed || !parsed->is_object() || !parsed->contains("t") || !(*parsed)["t"].is_string()) return std::nullopt;
+    const auto& j = *parsed;
     Frame f;
     auto s = [&](const char* k) { return j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : std::string(); };
     f.t = s("t"); f.id = s("id"); f.device_id = s("device_id"); f.tenant = s("tenant"); f.proto = s("proto"); f.agent_version = s("agent_version");
@@ -59,6 +63,8 @@ std::optional<Frame> Frame::parse(const std::string& text) {
     if (j.contains("trail")) f.trail = j["trail"];
     if (j.contains("step")) f.step = j["step"];
     if (j.contains("policy")) f.policy = j["policy"];
+    f.trail_sig = s("trail_sig");
+    f.policy_sig = s("policy_sig");
     f.data = s("data");
     f.approval = s("approval");
     if (j.contains("seq") && j["seq"].is_number_integer()) f.seq = j["seq"];
@@ -94,6 +100,16 @@ LinkPolicy LinkPolicy::from_json(const nlohmann::json& j) {
 }
 
 std::string proof_input(const std::string& g, const std::string& c, const std::string& t, const std::string& d) { return sha256("ffl1|" + g + "|" + c + "|" + t + "|" + d); }
+std::string session_hash(const std::string& g, const std::string& c, const std::string& t, const std::string& d) {
+    return b64url_encode(sha256("ffl1-sess|" + g + "|" + c + "|" + t + "|" + d));
+}
+std::string derive_pairing_match(const std::string& match_nonce, const std::string& pid, const std::string& desktop_key_tp) {
+    const std::string h = sha256("ffl-pair-match|" + match_nonce + "|" + pid + "|" + desktop_key_tp);
+    uint32_t v = (uint32_t(uint8_t(h[0])) << 24) | (uint32_t(uint8_t(h[1])) << 16) |
+                 (uint32_t(uint8_t(h[2])) << 8) | uint8_t(h[3]);
+    std::string out = std::to_string(v % 1000000u);
+    return std::string(6 - out.size(), '0') + out;
+}
 std::string new_request_id(const std::string& instance) { return instance + "." + rand_hex(16); }
 std::string instance_of(const std::string& id) {
     auto i = id.find('.');

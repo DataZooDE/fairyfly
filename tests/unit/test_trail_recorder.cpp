@@ -19,6 +19,7 @@
 #include "include/link/trail_recorder.h"
 #include "include/link/trail_screen_source.h"
 #include "assertion.hpp"
+#include "jws.hpp"
 #include "crypto.hpp"
 #include "link_agent.hpp"
 #include "signer.hpp"
@@ -1104,6 +1105,8 @@ struct AgentRig {
         c.grants.tools = {"screen", "element"};
         c.grants.allow_write = true;
         c.grants.approval = "none";
+        c.tool = tool;
+        c.args_sha256 = ffy::jws::args_sha256(args);
         ffy::proto::Frame f;
         f.t = ffy::proto::TReq; f.id = c.req; f.assertion = ffy::assertion::sign(gw, c);
         f.rpc = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", {{"name", tool}, {"arguments", args}}}};
@@ -1139,7 +1142,7 @@ TEST_CASE("trail agent: with fairyfly's recorder a recorded call yields a step f
     AgentRig rig;
     // the desktop announces the trail, blurring, that it reports approval decisions (gateway #121) and that it applies
     // the organisation's approval policy (gateway #131)
-    CHECK(rig.agent->caps() == std::vector<std::string>{"trail/1", "trail-blur/1", "approval/1", "approval-policy/1"});
+    CHECK(rig.agent->caps() == std::vector<std::string>{"trail/1", "trail-blur/1", "approval/1", "approval-policy/1", "assertion-bind/1", "signed-control/1"});
     const json per_call = {{"v", 1}, {"shots", true}, {"blur", true}};
 
     // without the policy: no recording, whatever the request says
@@ -1172,28 +1175,31 @@ TEST_CASE("trail agent: with fairyfly's recorder a recorded call yields a step f
     }
     CHECK(step["shots"][0]["sha256"] == ffy::hex_encode(ffy::sha256(reassemble(o.trail, "before"))));
 
-    // a fill of the bank account with blurring: the step's change is masked, the assistant's answer has no trail data
+    // a fill of the bank account with blurring: the step's change is masked, the assistant's answer has no trail data.
+    // Signed trail policy mode="every" mandates screenshots even when unsigned req.trail passes shots=false.
     o = rig.serve(rig.req("gui_element_fill", {{"element", "wnd[0]/usr/txtLFBK-BANKN"}, {"value", "0099999999"}}, {{"v", 1}, {"shots", false}, {"blur", true}}));
     REQUIRE_FALSE(o.res.error);
-    REQUIRE(o.trail.size() == 1);
+    REQUIRE_FALSE(o.trail.empty());
     const json& fill = o.trail[0].step;
     REQUIRE(fill["changes"].size() == 1);
     CHECK(fill["changes"][0]["field"] == "wnd[0]/usr/txtLFBK-BANKN");
     CHECK(fill["changes"][0]["old"] == ffy::proto::kMasked);
     CHECK(fill["changes"][0]["new"] == ffy::proto::kMasked);
-    CHECK(fill["shots"].empty());
+    CHECK(fill["shots"].size() == 2);
     CHECK(o.res.rpc.dump().find("0099999999") == std::string::npos);
     for (auto& f : o.trail) CHECK(f.dump().find("0099999999") == std::string::npos);
     CHECK(o.trail[0].dump().find("0012345678") == std::string::npos);
 
     // a quantity: old -> new
     o = rig.serve(rig.req("gui_element_fill", {{"element", "wnd[0]/usr/txtEKPO-MENGE"}, {"value", "150"}}, {{"v", 1}, {"shots", false}, {"blur", true}}));
-    REQUIRE(o.trail.size() == 1);
+    REQUIRE_FALSE(o.res.error);
+    REQUIRE_FALSE(o.trail.empty());
     CHECK(o.trail[0].step["changes"][0]["old"] == "120");
     CHECK(o.trail[0].step["changes"][0]["new"] == "150");
 
-    // step record v2: the screens before and after go with the step (the gateway's process log keeps them without
-    // the title); the assistant's answer never carries them
+    // step record v2: under signed mode="changes", read calls record the screens before and after with no screenshots;
+    // the assistant's answer never carries them
+    rig.agent->set_trail_policy(on_policy("changes"));
     rig.src->identities = {me22n(), me22n_popup()};
     rig.src->identity_calls = 0;
     o = rig.serve(rig.req("gui_screen_read", json::object(), {{"v", 1}, {"shots", false}, {"blur", true}}));
@@ -1205,14 +1211,14 @@ TEST_CASE("trail agent: with fairyfly's recorder a recorded call yields a step f
     CHECK(o.res.rpc.dump().find("SAPLMEGUI") == std::string::npos);
     rig.src->identities.clear();
 
-    // the call did not ask for a record: nothing
+    // the call did not ask for a record, but signed trail policy is ON: still records under the signed policy
     o = rig.serve(rig.req("gui_screen_read", json::object(), nullptr));
-    CHECK(o.trail.empty());
+    REQUIRE(o.trail.size() == 1);
 
     // the admin turns it off: the notice goes, nothing is recorded
     rig.agent->set_trail_policy(ffy::proto::TrailPolicy{});
-    REQUIRE(rig.notices.size() == 2);
-    CHECK_FALSE(rig.notices[1].on);
+    REQUIRE(rig.notices.size() == 3);
+    CHECK_FALSE(rig.notices.back().on);
     const int captures = rig.src->captures;
     o = rig.serve(rig.req("gui_screen_read", json::object(), per_call));
     CHECK(o.trail.empty());
