@@ -118,8 +118,8 @@ struct AgentConfig {
     // The desktop clock's offset to the gateway (s, > 0 = behind) when an assertion was refused for clock skew, and 0
     // once an assertion verifies again; called only on a change. For the tray: the person must fix the clock.
     std::function<void(int64_t offset_s)> on_clock_skew;
-    // S6b: require tool + JCS args_sha256 in every assertion even outside a negotiated session()
-    bool require_assertion_binding = false;
+    // S6b: require tool + JCS args_sha256 in every assertion (default true: never downgraded by unsigned ready.caps)
+    bool require_assertion_binding = true;
     // S6c: require gateway-signed ES256 JWS (trail_sig/policy_sig) on trail and policy frames (fail-safe default: true)
     bool require_signed_control = true;
 };

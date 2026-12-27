@@ -130,6 +130,40 @@ std::optional<nlohmann::json> verify_bootstrap_attestation(const std::string& at
     const std::string got_tp = claims.value("desktop_key_thumbprint", std::string());
     if (got_tp.empty() || !ct_equal_str(got_tp, expected_desktop_tp))
         throw Error("bootstrap attestation: desktop key thumbprint mismatch (possible key swap during pairing)");
+
+    // Freshness check (reject stale replays and far-future iat).
+    const int64_t iat = claims.contains("iat") && claims["iat"].is_number_integer() ? claims["iat"].get<int64_t>() : int64_t(0);
+    const int64_t now = now_unix();
+    if (iat <= 0 || iat > now + 90 || iat < now - 600)
+        throw Error("bootstrap attestation: stale or invalid iat");
+
+    // Validate link_url scheme (wss:// or loopback ws:// only).
+    const std::string link_url = claims.value("link_url", std::string());
+    if (link_url.empty()) throw Error("bootstrap attestation: missing link_url");
+    try {
+        Url u = parse_url(link_url);
+        const bool is_loopback = u.host == "127.0.0.1" || iequals(u.host, "localhost") || u.host == "[::1]";
+        if (u.scheme != "wss" && !(u.scheme == "ws" && is_loopback))
+            throw Error("bootstrap attestation: insecure link_url scheme");
+    } catch (const Error&) {
+        throw Error("bootstrap attestation: invalid or insecure link_url");
+    }
+
+    // Validate non-empty gateway_keys and enforce disjointness from separate offline root_key.
+    if (!claims.contains("gateway_keys") || !claims["gateway_keys"].is_array() || claims["gateway_keys"].empty())
+        throw Error("bootstrap attestation: missing gateway_keys");
+    std::string sep_root_tp;
+    if (claims.contains("root_key") && claims["root_key"].is_object()) {
+        try { sep_root_tp = thumbprint(Jwk::from_json(claims["root_key"]).ec()); } catch (const Error&) {
+            throw Error("bootstrap attestation: invalid root_key");
+        }
+    }
+    for (const auto& gk : claims["gateway_keys"]) {
+        if (!gk.is_object()) throw Error("bootstrap attestation: invalid gateway_key entry");
+        const std::string gtp = thumbprint(Jwk::from_json(gk).ec());
+        if (!sep_root_tp.empty() && ct_equal_str(gtp, sep_root_tp))
+            throw Error("bootstrap attestation: offline root key must not be used as online gateway key");
+    }
     return claims;
 }
 
@@ -187,8 +221,9 @@ State load_state(const std::string& path) {
     if (!f) throw Error("not enrolled (cannot read " + path + ")");
     std::stringstream ss;
     ss << f.rdbuf();
-    auto j = nlohmann::json::parse(ss.str(), nullptr, false);
-    if (!j.is_object()) throw Error("corrupt state file " + path);
+    auto parsed = jws::parse_strict_nothrow(ss.str());
+    if (!parsed || !parsed->is_object()) throw Error("corrupt state file " + path);
+    const auto& j = *parsed;
     State s;
     auto str = [&](const char* k) { return j.value(k, std::string()); };
     s.link_url = str("link_url"); s.device_id = str("device_id"); s.issuer = str("issuer"); s.tenant = str("tenant"); s.email = str("email"); s.tenant_name = str("tenant_name");

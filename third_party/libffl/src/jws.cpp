@@ -198,15 +198,6 @@ void append_jcs_number(std::string& out, double v) {
     const double av = std::abs(v);
     char buf[64];
     if (av >= 1e-6 && av < 1e21) {
-        // Shortest decimal representation in fixed notation (no trailing decimal point or zeros)
-        auto res = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed);
-        if (res.ec != std::errc{}) throw Error("JCS: number format failed");
-        std::string s(buf, res.ptr);
-        if (auto dot = s.find('.'); dot != std::string::npos) {
-            while (!s.empty() && s.back() == '0') s.pop_back();
-            if (!s.empty() && s.back() == '.') s.pop_back();
-        }
-        // Check if std::to_chars fixed lost precision vs shortest round-trip: use general for exact ECMAScript form
         auto gr = std::to_chars(buf, buf + sizeof(buf), v);
         if (gr.ec != std::errc{}) throw Error("JCS: number format failed");
         std::string gs(buf, gr.ptr);
@@ -346,6 +337,12 @@ Token parse(const std::string& s) {
     t.payload = b64url_decode(s.substr(d1 + 1, d2 - d1 - 1));
     t.sig = b64url_decode(s.substr(d2 + 1));
     if (!t.header.is_object()) throw Error("malformed JWS header");
+    // Reject dangerous RFC 7515 / RFC 7797 header parameters that redirect key lookup, compression, or raw payload.
+    for (const char* forbidden : {"crit", "jku", "jwk", "x5u", "x5c", "zip"}) {
+        if (t.header.contains(forbidden)) throw Error(std::string("disallowed JWS header: ") + forbidden);
+    }
+    if (t.header.contains("b64") && (!t.header["b64"].is_boolean() || !t.header["b64"].get<bool>()))
+        throw Error("disallowed JWS header: b64");
     t.input = s.substr(0, d2);
     return t;
 }

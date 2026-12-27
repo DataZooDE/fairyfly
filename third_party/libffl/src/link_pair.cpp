@@ -41,15 +41,20 @@ PairingDisplay PairingClient::start() {
     pid_ = j.value("pid", "");
     status_ = "pending";
     std::string link = j.value("link", "");
-    // S6a: locally append the desktop's own key thumbprint to the QR fragment (#<pid>.<secret>.<tp>)
-    // so a TLS-intercepting proxy cannot silently swap the desktop key in /pair/start.
-    if (auto hash = link.find('#'); hash != std::string::npos) {
-        std::string frag = link.substr(hash + 1);
-        auto d1 = frag.find('.');
-        if (d1 != std::string::npos && frag.find('.', d1 + 1) == std::string::npos) {
-            link += "." + desktop_key_tp_;
-        }
-    }
+    // S6a: validate link shares the exact configured origin and ALWAYS rebuild the fragment with the
+    // desktop's own key thumbprint so a TLS-intercepting proxy cannot pre-append an attacker thumbprint.
+    if (link.rfind(base_ + "/p#", 0) != 0)
+        throw Error("pairing: unexpected link origin in /pair/start response");
+    const std::string frag = link.substr(base_.size() + 3);
+    const auto d1 = frag.find('.');
+    if (d1 == std::string::npos || d1 == 0)
+        throw Error("pairing: malformed link fragment");
+    const std::string link_pid = frag.substr(0, d1);
+    const auto d2 = frag.find('.', d1 + 1);
+    const std::string link_secret = d2 == std::string::npos ? frag.substr(d1 + 1) : frag.substr(d1 + 1, d2 - d1 - 1);
+    if (link_pid != pid_ || link_secret.empty())
+        throw Error("pairing: mismatched pairing id or missing secret in link");
+    link = base_ + "/p#" + link_pid + "." + link_secret + "." + desktop_key_tp_;
     return {link, j.value("code", ""), j.value("match", ""), j.value("expires_in", 0)};
 }
 

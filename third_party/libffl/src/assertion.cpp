@@ -148,6 +148,12 @@ nlohmann::json Verifier::verify_control(const std::string& token, const std::str
     if (jti.empty()) throw Error("control: missing jti");
     const int64_t ts_ms = j.contains("iat_ms") && j["iat_ms"].is_number_integer() ? j["iat_ms"].get<int64_t>() : int64_t(0);
     if (ts_ms <= 0) throw Error("control: missing iat_ms");
+    // Freshness check prevents replaying a captured signed control frame after a desktop restart.
+    const int64_t now = now_fn();
+    const int64_t ts_sec = ts_ms / 1000;
+    constexpr int64_t kMaxControlAgeSec = 60;
+    if (ts_sec > now + kFutureLeewaySec) throw Error("control: issued in the future");
+    if (ts_sec < now - kMaxControlAgeSec) throw Error("control: stale frame");
     {
         std::lock_guard<std::mutex> lk(mu_);
         auto& seen = seen_ctl_jti_[expected_type];

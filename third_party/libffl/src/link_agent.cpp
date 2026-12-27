@@ -194,8 +194,9 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
     {
         std::lock_guard<std::mutex> l(mu_);
         binding.session = session_hash_;
-        binding.require_tool_binding = cfg_.require_assertion_binding || negotiated_bind_;
-        binding.require_session_binding = negotiated_bind_ && !session_hash_.empty();
+        // Never allow unsigned ready.caps to downgrade tool/args/session binding checks on an updated desktop.
+        binding.require_tool_binding = cfg_.require_assertion_binding || negotiated_bind_ || !session_hash_.empty();
+        binding.require_session_binding = !session_hash_.empty();
     }
     if (valid_tools_call) {
         binding.tool = tool;
@@ -478,8 +479,8 @@ bool Agent::handle_control_frame(const proto::Frame& f) {
     {
         std::lock_guard<std::mutex> l(mu_);
         sess = session_hash_;
-        req_signed = req_signed || negotiated_signed_ctl_;
-        req_sess = negotiated_signed_ctl_ && !session_hash_.empty();
+        req_signed = req_signed || negotiated_signed_ctl_ || !session_hash_.empty();
+        req_sess = !session_hash_.empty();
     }
     auto apply_one = [&](const char* type, const json& raw_body, const std::string& sig, auto apply_fn) -> bool {
         if (raw_body.is_null() && sig.empty()) return false;
@@ -488,7 +489,7 @@ bool Agent::handle_control_frame(const proto::Frame& f) {
             return true;
         }
         try {
-            json verified = ver_.verify_control(sig, type, st_.device_id, sess, req_sess && f.t == proto::TReady);
+            json verified = ver_.verify_control(sig, type, st_.device_id, sess, req_sess);
             apply_fn(verified);
             return true;
         } catch (const Error& e) {
