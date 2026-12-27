@@ -12,6 +12,7 @@
 #include "approval_summary.hpp"
 #include "crypto.hpp"
 #include "http_client.hpp"
+#include "jws.hpp"
 #include "policy.hpp"
 #include "ws_client.hpp"
 
@@ -179,11 +180,32 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
         o.res.approval = verdict;
         return o;
     };
+    const json& rpc = req.rpc;
+    std::string tool;
+    json args = json::object();
+    const bool valid_tools_call = rpc.is_object() && rpc.value("method", std::string()) == "tools/call" &&
+                                  rpc.contains("params") && rpc["params"].is_object() &&
+                                  rpc["params"].contains("name") && rpc["params"]["name"].is_string();
+    if (valid_tools_call) {
+        tool = rpc["params"]["name"];
+        if (rpc["params"].contains("arguments") && rpc["params"]["arguments"].is_object()) args = rpc["params"]["arguments"];
+    }
+    assertion::ExpectedBinding binding;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        binding.session = session_hash_;
+        binding.require_tool_binding = cfg_.require_assertion_binding || negotiated_bind_;
+        binding.require_session_binding = negotiated_bind_ && !session_hash_.empty();
+    }
+    if (valid_tools_call) {
+        binding.tool = tool;
+        binding.args_sha256 = jws::args_sha256(args);
+    }
     assertion::Claims c;
     // Every rejection is logged with its reason (never the token) and named to the caller: a bare "rejected" left the
     // person guessing (live 2026-10-27: the desktop clock was 346 s behind).
     try {
-        c = ver_.verify(req.assertion, st_.device_id, req.id);
+        c = ver_.verify(req.assertion, st_.device_id, req.id, binding);
     } catch (const assertion::ClockSkew& e) {  // iat beyond the tolerance in the future: only a clock behind explains it
         spdlog::warn("assertion rejected ({}): {}", req.id, e.what());
         expired_in_a_row_ = 0;
@@ -202,14 +224,8 @@ Agent::Outcome Agent::serve(const proto::Frame& req, std::shared_ptr<const std::
     }
     expired_in_a_row_ = 0;
     report_clock_skew(0);
-    const json& rpc = req.rpc;
-    std::string tool;
-    json args = json::object();
-    if (!rpc.is_object() || rpc.value("method", std::string()) != "tools/call" || !rpc.contains("params") || !rpc["params"].is_object() ||
-        !rpc["params"].contains("name") || !rpc["params"]["name"].is_string())
+    if (!valid_tools_call)
         return fail(req.id, "BAD_REQUEST", "only tools/call is served over the link");
-    tool = rpc["params"]["name"];
-    if (rpc["params"].contains("arguments") && rpc["params"]["arguments"].is_object()) args = rpc["params"]["arguments"];
     auto deny = [&](const std::string& code, const std::string& msg) {
         spdlog::info("denied on desktop: tool={} user={} code={}", tool, c.sub, code);
         return fail(req.id, code, msg);
@@ -455,6 +471,45 @@ bool Agent::judges_popups() const {
     return cfg_.local_judges_popups && !cfg_.allow_local_write_mode && tools_ && tools_->per_call_read_only();
 }
 
+bool Agent::handle_control_frame(const proto::Frame& f) {
+    std::string sess;
+    bool req_signed = cfg_.require_signed_control;
+    bool req_sess = false;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        sess = session_hash_;
+        req_signed = req_signed || negotiated_signed_ctl_;
+        req_sess = negotiated_signed_ctl_ && !session_hash_.empty();
+    }
+    auto apply_one = [&](const char* type, const json& raw_body, const std::string& sig, auto apply_fn) -> bool {
+        if (raw_body.is_null() && sig.empty()) return false;
+        if (!req_signed && sig.empty()) {
+            apply_fn(raw_body);
+            return true;
+        }
+        try {
+            json verified = ver_.verify_control(sig, type, st_.device_id, sess, req_sess && f.t == proto::TReady);
+            apply_fn(verified);
+            return true;
+        } catch (const Error& e) {
+            spdlog::warn("control frame {} rejected: {}", type, e.what());
+            return false;
+        }
+    };
+    if (f.t == proto::TTrail) {
+        return apply_one("trail", f.trail, f.trail_sig, [&](const json& j) { set_trail_policy(proto::TrailPolicy::from_json(j)); });
+    }
+    if (f.t == proto::TPolicy) {
+        return apply_one("policy", f.policy, f.policy_sig, [&](const json& j) { set_link_policy(proto::LinkPolicy::from_json(j)); });
+    }
+    if (f.t == proto::TReady) {
+        bool ok_t = apply_one("trail", f.trail, f.trail_sig, [&](const json& j) { set_trail_policy(proto::TrailPolicy::from_json(j)); });
+        bool ok_p = apply_one("policy", f.policy, f.policy_sig, [&](const json& j) { set_link_policy(proto::LinkPolicy::from_json(j)); });
+        return ok_t || ok_p;
+    }
+    return false;
+}
+
 std::vector<std::string> Agent::caps() const {
     std::vector<std::string> c;
     if (cfg_.recorder) {
@@ -466,6 +521,8 @@ std::vector<std::string> Agent::caps() const {
     if (judges_popups()) c.push_back(proto::kCapPopupGuard);
     c.push_back(proto::kCapApproval);
     c.push_back(proto::kCapApprovalPolicy);
+    c.push_back(proto::kCapAssertionBind);
+    c.push_back(proto::kCapSignedControl);
     return c;
 }
 
@@ -597,9 +654,23 @@ bool Agent::session(const std::atomic<bool>& stop) {
     if (!rd || rd->t != proto::TReady) throw Error("handshake: not ready (device revoked or unknown?)");
     last_rx = now_ms();
     ready = true;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        session_hash_ = proto::session_hash(ch->nonce_g, hello.nonce_c, st_.tenant, st_.device_id);
+        negotiated_bind_ = std::find(rd->caps.begin(), rd->caps.end(), proto::kCapAssertionBind) != rd->caps.end();
+        negotiated_signed_ctl_ = std::find(rd->caps.begin(), rd->caps.end(), proto::kCapSignedControl) != rd->caps.end();
+    }
+    struct ClearSession {
+        Agent& a;
+        ~ClearSession() {
+            std::lock_guard<std::mutex> l(a.mu_);
+            a.session_hash_.clear();
+            a.negotiated_bind_ = false;
+            a.negotiated_signed_ctl_ = false;
+        }
+    } clear_session{*this};
     spdlog::info("link up: device={} gateway={}", st_.device_id, st_.link_url);
-    set_trail_policy(proto::TrailPolicy::from_json(rd->trail));  // a gateway without the audit trail: off
-    set_link_policy(proto::LinkPolicy::from_json(rd->policy));    // a gateway before approval model v2: not enforced
+    handle_control_frame(*rd);  // verifies trail_sig / policy_sig before applying; fail-safe ignores unsigned
 
     if (refresh_local() && cfg_.publish_catalog) {
         proto::Frame cf;
@@ -628,10 +699,8 @@ bool Agent::session(const std::atomic<bool>& stop) {
         } else if (f->t == proto::TCancel) {
             std::lock_guard<std::mutex> l(mu_);
             if (auto i = inflight_.find(f->id); i != inflight_.end()) *i->second = true;
-        } else if (f->t == proto::TTrail) {
-            set_trail_policy(proto::TrailPolicy::from_json(f->trail));
-        } else if (f->t == proto::TPolicy) {
-            set_link_policy(proto::LinkPolicy::from_json(f->policy));
+        } else if (f->t == proto::TTrail || f->t == proto::TPolicy) {
+            handle_control_frame(*f);
         } else if (f->t == proto::TGoaway) {
             spdlog::info("gateway asked to reconnect ({})", f->kind);
             ws->close();

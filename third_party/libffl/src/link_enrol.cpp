@@ -10,15 +10,24 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
+#else
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char** environ;
 #endif
 
 #include "http_client.hpp"
+#include "jws.hpp"
 
 namespace ffy::link {
 
-State enrol(const std::string& gateway_base, const std::string& id_token, const std::string& host, const std::string& version) {
+State enrol(const std::string& gateway_base, const std::string& id_token, const std::string& host, const std::string& version,
+            const TrustConfig& trust) {
     State st;
     st.key = ec_generate();
+    const std::string expected_tp = thumbprint(st.key);
     nlohmann::json body = {{"key", jwk_from_ec(st.key).to_json()}, {"host", host}, {"version", version}};
     HttpRequest r;
     r.method = "POST";
@@ -30,12 +39,32 @@ State enrol(const std::string& gateway_base, const std::string& id_token, const 
     r.timeout_ms = 20000;
     auto res = http_do(r);
     if (res.status != 200) throw Error("enrolment refused (HTTP " + std::to_string(res.status) + "): " + trim(res.body.substr(0, 300)));
-    auto j = nlohmann::json::parse(res.body, nullptr, false);
-    if (!j.is_object() || !j.contains("device_id") || !j.contains("gateway_keys") || !j["gateway_keys"].is_array() || j["gateway_keys"].empty())
+    auto parsed = jws::parse_strict_nothrow(res.body);
+    if (!parsed || !parsed->is_object() || !parsed->contains("device_id") || !parsed->contains("gateway_keys") ||
+        !(*parsed)["gateway_keys"].is_array() || (*parsed)["gateway_keys"].empty())
         throw Error("enrolment: malformed response");
-    auto s = [&](const char* k) { return j.value(k, std::string()); };
-    st.device_id = s("device_id"); st.link_url = s("link_url"); st.issuer = s("issuer"); st.tenant = s("tenant"); st.email = s("email");
-    for (auto& k : j["gateway_keys"]) st.gateway_keys.push_back(Jwk::from_json(k));
+    const auto& j = *parsed;
+    if (auto outer_tp = j.value("desktop_key_thumbprint", std::string()); !outer_tp.empty() && outer_tp != expected_tp)
+        throw Error("enrolment: desktop key thumbprint mismatch");
+    const TrustConfig effective_trust = trust.empty() ? default_trust_config(base) : trust;
+    auto verified = verify_bootstrap_attestation(j.value("attestation", std::string()), "ffl-enrol+jwt", expected_tp, effective_trust);
+    if (verified) {
+        const auto& vc = *verified;
+        st.device_id = vc.value("device_id", std::string());
+        st.link_url = vc.value("link_url", std::string());
+        st.issuer = vc.value("iss", std::string());
+        st.tenant = vc.value("tenant", std::string());
+        for (auto& k : vc.value("gateway_keys", nlohmann::json::array())) st.gateway_keys.push_back(Jwk::from_json(k));
+    } else {
+        auto s = [&](const char* k) { return j.value(k, std::string()); };
+        st.device_id = s("device_id");
+        st.link_url = s("link_url");
+        st.issuer = s("issuer");
+        st.tenant = s("tenant");
+        for (auto& k : j["gateway_keys"]) st.gateway_keys.push_back(Jwk::from_json(k));
+    }
+    st.email = j.value("email", std::string());
+    if (st.device_id.empty() || st.gateway_keys.empty()) throw Error("enrolment: malformed response");
     if (st.link_url.empty()) throw Error("enrolment: gateway has no public link URL configured (FFY_PUBLIC_LINK_URL)");
     return st;
 }
@@ -85,14 +114,49 @@ std::string google_login(const std::string& client_id, const std::string& client
     return j["id_token"];
 }
 
+bool is_allowed_browser_url(const std::string& url) {
+    if (url.empty() || url.size() > 4096) return false;
+    for (unsigned char c : url) {
+        if (c < 0x21 || c == 0x7f) return false;  // reject control chars and whitespace
+    }
+    try {
+        Url u = parse_url(url);
+        if (u.host.empty()) return false;
+        const std::string sch = lower(u.scheme);
+        if (sch == "https") return true;
+        if (sch == "http") return u.host == "127.0.0.1" || iequals(u.host, "localhost") || u.host == "[::1]";
+        return false;
+    } catch (const Error&) {
+        return false;
+    }
+}
+
 void open_browser(const std::string& url) {
+    if (!is_allowed_browser_url(url)) throw Error("refused to open disallowed URL scheme in browser");
     std::cerr << "Sign in with your company account in the browser. If it does not open, visit:\n" << url << "\n";
 #ifdef _WIN32
     ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-#elif defined(__APPLE__)
-    if (std::system(("open \"" + url + "\" >/dev/null 2>&1 &").c_str()) != 0) {}
 #else
-    if (std::system(("xdg-open \"" + url + "\" >/dev/null 2>&1 &").c_str()) != 0) {}
+#ifdef __APPLE__
+    const char* launcher = "open";
+#else
+    const char* launcher = "xdg-open";
+#endif
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    char* argv[] = {const_cast<char*>(launcher), const_cast<char*>(url.c_str()), nullptr};
+    pid_t pid = 0;
+    int rc = posix_spawnp(&pid, launcher, &fa, nullptr, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    if (rc == 0 && pid > 0) {
+        std::thread([pid] {
+            int st = 0;
+            ::waitpid(pid, &st, 0);
+        }).detach();
+    }
 #endif
 }
 

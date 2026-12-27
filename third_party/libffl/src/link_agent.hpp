@@ -118,6 +118,10 @@ struct AgentConfig {
     // The desktop clock's offset to the gateway (s, > 0 = behind) when an assertion was refused for clock skew, and 0
     // once an assertion verifies again; called only on a change. For the tray: the person must fix the clock.
     std::function<void(int64_t offset_s)> on_clock_skew;
+    // S6b: require tool + JCS args_sha256 in every assertion even outside a negotiated session()
+    bool require_assertion_binding = false;
+    // S6c: require gateway-signed ES256 JWS (trail_sig/policy_sig) on trail and policy frames (fail-safe default: true)
+    bool require_signed_control = true;
 };
 
 class Agent {
@@ -137,6 +141,8 @@ public:
     Outcome serve(const proto::Frame& req, std::shared_ptr<const std::atomic<bool>> cancel = nullptr,
                   const std::function<void(const proto::Frame&)>& send = nullptr);
     proto::Frame process(const proto::Frame& req, std::shared_ptr<const std::atomic<bool>> cancel = nullptr) { return serve(req, std::move(cancel)).res; }
+    // Verifies and applies a trail or policy control frame from the wire (S6c). Returns true if applied.
+    bool handle_control_frame(const proto::Frame& f);
     // ready.trail and trail frames: the policy this desktop runs under (tells the recorder to show the notice)
     void set_trail_policy(const proto::TrailPolicy& p);
     // ready.policy and policy frames: the organisation's link policy (approval model v2). Tells the Approver
@@ -173,6 +179,9 @@ private:
     void report_clock_skew(int64_t offset_s);
     static constexpr int kExpiredAsSkew = 3;
     proto::TrailPolicy trail_;  // guarded by mu_
+    std::string session_hash_;  // current WS handshake nonce hash (S6b/S6c); guarded by mu_
+    bool negotiated_bind_ = false;  // gateway echoed kCapAssertionBind in ready.caps; guarded by mu_
+    bool negotiated_signed_ctl_ = false;  // gateway echoed kCapSignedControl in ready.caps; guarded by mu_
     std::atomic<bool> enforced_{false};  // LinkPolicy::approval_enforced, as last pushed
     int told_without_ = -1;               // LinkPolicy::changes_without_asking, as last told to the Approver
     std::atomic<bool> startup_allowed_{false};

@@ -17,17 +17,19 @@ struct PairingDisplay {
 
 class PairingClient {
 public:
-    PairingClient(std::string web_base, std::string host, std::string os, std::string version);
+    PairingClient(std::string web_base, std::string host, std::string os, std::string version, TrustConfig trust = {});
     PairingDisplay start();           // throws Error
     std::optional<State> poll();      // nullopt while pending (or when gone); the State once approved (single use)
     std::string status() const { return status_; }  // pending | approved | expired | denied
+    std::string key_thumbprint() const { return desktop_key_tp_; }
     bool collect_as(const std::string& pid, const PKey& key);  // test helper: collection with an arbitrary key
     // Polls until approved, expired or the deadline; returns the state on success.
     std::optional<State> wait(int timeout_s, int interval_ms = 2000);
 
 private:
     std::optional<State> collect(const std::string& pid, const PKey& key);
-    std::string base_, host_, os_, version_, pid_, status_ = "new";
+    std::string base_, host_, os_, version_, pid_, desktop_key_tp_, status_ = "new";
+    TrustConfig trust_;
     PKey key_;
 };
 

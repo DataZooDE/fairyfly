@@ -1,5 +1,6 @@
 #include "link_state.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -11,9 +12,126 @@
 #include <sys/stat.h>
 #endif
 
+#include "jws.hpp"
 #include "util.hpp"
 
 namespace ffy::link {
+
+namespace {
+// Compiled-in hosted SaaS offline trust root thumbprints (populated during production root key ceremony).
+constexpr const char* kCompiledSaasRootPins[] = {nullptr};
+
+bool is_hosted_saas_url(const std::string& base_url) {
+    if (base_url.empty()) return false;
+    try {
+        auto u = parse_url(base_url);
+        const std::string h = lower(u.host);
+        return h == "app.fairyfly.de" || h == "app.fairyfly.app" ||
+               (h.size() > 12 && h.compare(h.size() - 12, 12, ".fairyfly.de") == 0) ||
+               (h.size() > 13 && h.compare(h.size() - 13, 13, ".fairyfly.app") == 0);
+    } catch (const Error&) {
+        return false;
+    }
+}
+
+bool ct_equal_str(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    unsigned char d = 0;
+    for (size_t i = 0; i < a.size(); i++) d |= static_cast<unsigned char>(a[i] ^ b[i]);
+    return d == 0;
+}
+}  // namespace
+
+TrustConfig default_trust_config(const std::string& base_url) {
+    TrustConfig tc;
+    if (auto raw_keys = env_or("FFY_TRUST_ROOT_KEYS"); !raw_keys.empty()) {
+        auto j = jws::parse_strict(raw_keys);
+        if (!j.is_array()) throw Error("FFY_TRUST_ROOT_KEYS must be a JSON array of JWKs");
+        for (const auto& k : j) tc.root_keys.push_back(Jwk::from_json(k));
+        if (!tc.root_keys.empty()) tc.require_pin = true;
+    }
+    for (const auto& p : split_csv(env_or("FFY_TRUST_ROOT_PINS"))) {
+        auto t = trim(p);
+        if (!t.empty()) {
+            tc.root_pins.push_back(t);
+            tc.require_pin = true;
+        }
+    }
+    if (is_hosted_saas_url(base_url)) {
+        for (size_t i = 0; kCompiledSaasRootPins[i] != nullptr; i++) {
+            tc.root_pins.emplace_back(kCompiledSaasRootPins[i]);
+            tc.require_pin = true;
+        }
+    }
+    return tc;
+}
+
+std::optional<nlohmann::json> verify_bootstrap_attestation(const std::string& attestation,
+                                                           const std::string& expected_typ,
+                                                           const std::string& expected_desktop_tp,
+                                                           const TrustConfig& trust) {
+    if (attestation.empty()) {
+        if (!trust.empty())
+            throw Error("bootstrap response is missing the required gateway attestation (possible TLS-intercepting proxy)");
+        return std::nullopt;
+    }
+    jws::Token t = jws::parse(attestation);
+    if (t.str("alg") != "ES256" || t.str("typ") != expected_typ)
+        throw Error("bootstrap attestation: invalid header");
+    const std::string kid = t.str("kid");
+    if (kid.empty()) throw Error("bootstrap attestation: missing kid");
+    nlohmann::json claims = jws::parse_strict(t.payload);
+    if (!claims.is_object()) throw Error("bootstrap attestation: malformed claims");
+
+    // Collect candidate verification keys strictly from trusted pins when configured.
+    std::optional<PKey> verify_key;
+    for (const auto& k : trust.root_keys) {
+        PKey ec = k.ec();
+        if (thumbprint(ec) == kid) {
+            verify_key = ec;
+            break;
+        }
+    }
+    auto check_candidate_against_pins = [&](const nlohmann::json& jwk_json) {
+        if (!jwk_json.is_object()) return;
+        try {
+            PKey ec = Jwk::from_json(jwk_json).ec();
+            const std::string tp = thumbprint(ec);
+            if (tp != kid) return;
+            if (!trust.empty()) {
+                for (const auto& pin : trust.root_pins) {
+                    if (ct_equal_str(tp, pin)) {
+                        verify_key = ec;
+                        return;
+                    }
+                }
+            } else {
+                verify_key = ec;
+            }
+        } catch (const Error&) {}
+    };
+    if (!verify_key && (trust.empty() || !trust.root_pins.empty())) {
+        if (claims.contains("root_key")) check_candidate_against_pins(claims["root_key"]);
+        if (!verify_key && claims.contains("gateway_keys") && claims["gateway_keys"].is_array()) {
+            for (const auto& gk : claims["gateway_keys"]) {
+                check_candidate_against_pins(gk);
+                if (verify_key) break;
+            }
+        }
+    }
+    if (!verify_key) {
+        if (!trust.empty())
+            throw Error("bootstrap attestation signed by untrusted gateway key (possible TLS-intercepting proxy or wrong trust root pin)");
+        throw Error("bootstrap attestation: signing key not found");
+    }
+    if (!es256_verify(*verify_key, t.input, t.sig))
+        throw Error("bootstrap attestation: invalid signature");
+
+    const std::string got_tp = claims.value("desktop_key_thumbprint", std::string());
+    if (got_tp.empty() || !ct_equal_str(got_tp, expected_desktop_tp))
+        throw Error("bootstrap attestation: desktop key thumbprint mismatch (possible key swap during pairing)");
+    return claims;
+}
 
 namespace fs = std::filesystem;
 

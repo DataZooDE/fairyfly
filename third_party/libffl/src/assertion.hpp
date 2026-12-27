@@ -42,11 +42,27 @@ std::string expired_message(int64_t late_s);
 
 struct Claims {
     std::string iss, aud, sub, jti, req, client, tenant;
+    // S6b optional/negotiated bindings (emitted when non-empty; ignored by older ffl.v1 desktops):
+    std::string tool;         // bound MCP tool name
+    std::string args_sha256;  // base64url SHA-256 of JCS-canonicalized tool arguments
+    std::string session;      // session handshake nonce hash ("sid")
     int64_t iat = 0, exp = 0;
     policy::Grants grants;
 };
 
+struct ExpectedBinding {
+    std::string tool;
+    std::string args_sha256;
+    std::string session;
+    bool require_tool_binding = false;     // fail if tool or args_sha256 claim is missing
+    bool require_session_binding = false;  // fail if sid claim is missing
+};
+
 std::string sign(Signer& signer, const Claims& c);
+
+// S6c: sign a control frame payload ("trail" or "policy") as a compact ES256 JWS (typ "ffl-ctl+jwt").
+std::string sign_control(Signer& signer, const std::string& type, const std::string& tenant, const std::string& device_id,
+                         const std::string& session_hash, const nlohmann::json& body, int64_t iat_ms = 0, const std::string& jti = {});
 
 class Verifier {
 public:
@@ -54,6 +70,11 @@ public:
     Verifier(std::string issuer, std::string tenant, const std::vector<Jwk>& pinned_keys);  // throws if keys or tenant empty
     // Verifies signature, issuer, tenant, audience (this device), lifetime, request binding and replay. Throws ffy::Error.
     Claims verify(const std::string& token, const std::string& device_id, const std::string& request_id);
+    Claims verify(const std::string& token, const std::string& device_id, const std::string& request_id, const ExpectedBinding& binding);
+    // S6c: verifies a signed control frame JWS ("trail" or "policy") against pinned keys, tenant, device_id,
+    // optional session hash, and monotonic freshness/replay. Returns the verified body JSON. Throws ffy::Error.
+    nlohmann::json verify_control(const std::string& token, const std::string& expected_type, const std::string& device_id,
+                                  const std::string& expected_session = {}, bool require_session = false);
     int64_t (*now_fn)() = &now_unix;
 
 private:
@@ -61,6 +82,8 @@ private:
     std::map<std::string, PKey> keys_;  // by recomputed thumbprint (never trust the claimed kid)
     std::mutex mu_;
     std::map<std::string, int64_t> seen_;
+    std::map<std::string, int64_t> last_ctl_ms_;
+    std::map<std::string, std::map<std::string, int64_t>> seen_ctl_jti_;
 };
 
 }  // namespace ffy::assertion

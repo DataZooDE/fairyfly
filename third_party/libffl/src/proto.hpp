@@ -55,6 +55,10 @@ inline constexpr const char* kCapApprovalPolicy = "approval-policy/1";
 // list export's format and file dialogs are allowed, any other popup's Yes is not). Under a read-only grant the gateway
 // sends it steps its own mirror refuses only because they may answer a popup (policy::CallCheck::popup_judged_on_desktop).
 inline constexpr const char* kCapPopupGuard = "popup-guard/1";
+// S6b: assertions bind tool, JCS args_sha256, and session handshake nonce hash (sid).
+inline constexpr const char* kCapAssertionBind = "assertion-bind/1";
+// S6c: trail and policy control frames carry gateway-signed ES256 JWS tokens (trail_sig, policy_sig).
+inline constexpr const char* kCapSignedControl = "signed-control/1";
 inline constexpr size_t kShotMaxBytes = 4u << 20;             // one screenshot, encoded (PNG or WebP)
 inline constexpr size_t kShotChunkBytes = 512u << 10;         // raw bytes per shot frame (base64 in the frame)
 inline constexpr size_t kStepMaxBytes = 128u << 10;           // one step frame
@@ -113,6 +117,8 @@ struct Frame {
     std::vector<std::string> caps;
     nlohmann::json trail, step;
     nlohmann::json policy;  // ready and policy frames: LinkPolicy
+    std::string trail_sig;   // S6c: compact ES256 JWS (typ ffl-ctl+jwt) signing trail policy
+    std::string policy_sig;  // S6c: compact ES256 JWS (typ ffl-ctl+jwt) signing link policy
     std::string data;
     // approval (kCapApproval): req "await"; res and evt (kind "approval"): approved|remembered|standing|denied|expired|locked|none
     std::string approval;
@@ -120,11 +126,13 @@ struct Frame {
     bool last = false;
 
     std::string dump() const;
-    static std::optional<Frame> parse(const std::string& text);  // nullopt on malformed input
+    static std::optional<Frame> parse(const std::string& text);  // nullopt on malformed input or duplicate JSON keys
 };
 
 // What the device signs to prove possession of its enrolled key (bound to tenant and device id).
 std::string proof_input(const std::string& nonce_g, const std::string& nonce_c, const std::string& tenant, const std::string& device_id);
+// Session handshake nonce hash bound into assertions and control frames (S6b/S6c).
+std::string session_hash(const std::string& nonce_g, const std::string& nonce_c, const std::string& tenant, const std::string& device_id);
 std::string new_request_id(const std::string& instance);
 std::string instance_of(const std::string& request_id);
 
