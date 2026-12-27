@@ -54,9 +54,9 @@ private:
 std::vector<datazoo::link::core::Frame> to_datazoo_frames(
     const proto::Frame& f, StreamIdMap& streams);
 
-// Reassembles decoded datazoo-link/1 frames (including chunked Req/Res and multi-slice TShot)
-// back into complete ffy::proto::Frames with strict JSON validation, ToolGrammar enforcement,
-// bounded memory (<= 8 MiB), and automatic StreamIdMap cleanup on completion/cancel.
+// Reassembles decoded datazoo-link/1 frames (chunked Req/Res) and streams ffy_shot slices directly
+// back into ffy::proto::Frames with strict JSON validation, ToolGrammar enforcement, bounded
+// memory (<= 8 MiB), and automatic StreamIdMap cleanup on completion/cancel.
 class Reassembler {
 public:
     // Returns std::nullopt when waiting for more chunks OR on invalid/rejected frame.
@@ -71,18 +71,22 @@ private:
         std::string req_id;
         std::string assertion;
         std::string channel;
-        std::string shot_kind;
         int64_t deadline_ms = 0;
         uint32_t next_seq = 0;
         std::string buf;
     };
 
+    struct PendingShot {
+        uint32_t next_seq = 0;
+        size_t total_bytes = 0;
+    };
+
     void drop_stream(uint64_t key);
+    void drop_shots_for(const std::string& req_id);
 
     size_t total_bytes_ = 0;
     std::map<uint64_t, PendingStream> pending_;
-    std::map<std::string, PendingStream> pending_shots_;
-    size_t total_shot_bytes_ = 0;
+    std::map<std::string, PendingShot> shot_state_;
 };
 
 // Convenience: decodes a raw wire JSON text with FrameCodec::decode and runs Reassembler::ingest.

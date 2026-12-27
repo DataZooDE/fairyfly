@@ -374,6 +374,12 @@ void Reassembler::drop_stream(uint64_t key) {
     }
 }
 
+void Reassembler::drop_shots_for(const std::string& req_id) {
+    if (req_id.empty()) return;
+    shot_state_.erase(req_id + "\nbefore");
+    shot_state_.erase(req_id + "\nafter");
+}
+
 std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
                                                 StreamIdMap& streams,
                                                 bool* protocol_error) {
@@ -425,6 +431,7 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
         case dz::FrameType::Req: {
             if (!dzf.channel.empty() && dzf.channel != "mcp") return fail();
             if (dzf.id.empty() || dzf.stream_id == 0 || (dzf.stream_id % 2) == 0) return fail();
+            if (pending_.count(dzf.stream_id)) return fail();
             auto raw = decode_b64(dzf.payload_b64);
             if (!raw) return fail();
             streams.bind(dzf.id, dzf.stream_id);
@@ -444,6 +451,7 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             return std::nullopt;
         }
         case dz::FrameType::Res: {
+            if (pending_.count(dzf.stream_id)) return fail();
             auto raw = decode_b64(dzf.payload_b64);
             if (!raw) return fail();
             const std::string rid = dzf.id.empty() ? streams.find_req_id(dzf.stream_id).value_or("") : dzf.id;
@@ -481,7 +489,9 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             it->second.next_seq++;
             if (!dzf.eof) return std::nullopt;
             PendingStream done = std::move(it->second);
-            drop_stream(dzf.stream_id);
+            if (total_bytes_ >= done.buf.size()) total_bytes_ -= done.buf.size();
+            else total_bytes_ = 0;
+            pending_.erase(it);
             if (done.type == dz::FrameType::Req)
                 return finish_req(done.req_id, done.assertion, done.deadline_ms, done.buf, protocol_error);
             streams.erase_req(done.req_id);
@@ -491,6 +501,7 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             out.t = proto::TCancel;
             out.id = dzf.id.empty() ? streams.find_req_id(dzf.stream_id).value_or("") : dzf.id;
             drop_stream(dzf.stream_id);
+            drop_shots_for(out.id);
             return out;
         }
         case dz::FrameType::CancelAck: {
@@ -498,6 +509,7 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             out.id = dzf.id.empty() ? streams.find_req_id(dzf.stream_id).value_or("") : dzf.id;
             out.kind = dzf.cancel_state;
             drop_stream(dzf.stream_id);
+            drop_shots_for(out.id);
             streams.erase_stream(dzf.stream_id);
             if (!out.id.empty()) streams.erase_req(out.id);
             return out;
@@ -506,49 +518,37 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             auto raw = decode_b64(dzf.payload_b64);
             if (!raw) return fail();
             if (dzf.event_kind == "ffy_shot") {
+                // Stream each <= kMaxRawSliceBytes slice straight through as a proto::TShot so
+                // Trail::Receiver::on() never sees a single frame larger than proto::kShotChunkBytes.
                 const std::string rid = dzf.id.empty() ? streams.find_req_id(dzf.stream_id).value_or("") : dzf.id;
                 const std::string skey = rid + "\n" + dzf.reason;
-                auto it = pending_shots_.find(skey);
-                if (it == pending_shots_.end()) {
-                    if (pending_shots_.size() >= kMaxTrackedStreams || total_shot_bytes_ + raw->size() > kMaxReassembledBytes)
+                auto it = shot_state_.find(skey);
+                if (it == shot_state_.end()) {
+                    if (shot_state_.size() >= kMaxTrackedStreams) return fail();
+                    if (raw->empty() || raw->size() > kMaxRawSliceBytes || raw->size() > proto::kShotMaxBytes)
                         return fail();
-                    PendingStream ps;
-                    ps.req_id = rid;
-                    ps.shot_kind = dzf.reason;
-                    ps.buf = std::move(*raw);
-                    total_shot_bytes_ += ps.buf.size();
-                    if (!dzf.eof) {
-                        pending_shots_[skey] = std::move(ps);
-                        return std::nullopt;
-                    }
-                    total_shot_bytes_ -= ps.buf.size();
                     out.t = proto::TShot;
                     out.id = rid;
-                    out.kind = ps.shot_kind;
+                    out.kind = dzf.reason;
                     out.seq = 0;
-                    out.last = true;
-                    out.data = b64_bytes(ps.buf);
+                    out.last = dzf.eof;
+                    out.data = dzf.payload_b64;
+                    if (!dzf.eof) shot_state_[skey] = PendingShot{1, raw->size()};
                     return out;
                 }
-                if (total_shot_bytes_ + raw->size() > kMaxReassembledBytes ||
-                    it->second.buf.size() + raw->size() > proto::kShotMaxBytes) {
-                    total_shot_bytes_ -= it->second.buf.size();
-                    pending_shots_.erase(it);
+                if (raw->empty() || raw->size() > kMaxRawSliceBytes ||
+                    it->second.total_bytes + raw->size() > proto::kShotMaxBytes) {
+                    shot_state_.erase(it);
                     return fail();
                 }
-                it->second.buf.append(*raw);
-                total_shot_bytes_ += raw->size();
-                if (!dzf.eof) return std::nullopt;
-                std::string full = std::move(it->second.buf);
-                std::string skind = std::move(it->second.shot_kind);
-                total_shot_bytes_ -= full.size();
-                pending_shots_.erase(it);
                 out.t = proto::TShot;
                 out.id = rid;
-                out.kind = skind;
-                out.seq = 0;
-                out.last = true;
-                out.data = b64_bytes(full);
+                out.kind = dzf.reason;
+                out.seq = static_cast<int>(it->second.next_seq++);
+                out.last = dzf.eof;
+                out.data = dzf.payload_b64;
+                it->second.total_bytes += raw->size();
+                if (dzf.eof) shot_state_.erase(it);
                 return out;
             }
             auto body = parse_json_obj(*raw);
