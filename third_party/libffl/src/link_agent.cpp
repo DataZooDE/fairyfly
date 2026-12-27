@@ -223,17 +223,7 @@ std::pair<std::string, std::string> refusal(const std::string& reason, int answe
 
 void Agent::Core::report_clock_skew(int64_t offset_s) {
     if (clock_skew_.exchange(offset_s) == offset_s) return;
-    if (offset_s == 0) {
-        spdlog::info("desktop clock agrees with the gateway again");
-        if (ready_control_pending_.exchange(false)) {
-            std::shared_ptr<WsClient> ws;
-            { std::lock_guard<std::mutex> l(mu_); ws = current_ws_; }
-            if (ws) {
-                spdlog::info("reconnecting link to apply pending ready control frames after clock recovery");
-                ws->close();
-            }
-        }
-    }
+    if (offset_s == 0) spdlog::info("desktop clock agrees with the gateway again");
     if (cfg_.on_clock_skew) {
         try { cfg_.on_clock_skew(offset_s); } catch (const std::exception& e) { spdlog::warn("on_clock_skew failed: {}", e.what()); }
     }
@@ -301,6 +291,9 @@ Agent::Outcome Agent::Core::serve(const proto::Frame& req, std::shared_ptr<const
     }
     expired_in_a_row_ = 0;
     report_clock_skew(0);
+    // Fail closed if ready/control frames were skipped for clock skew until a reconnect applies them cleanly.
+    if (ready_control_pending_.load())
+        return fail(req.id, "SERVER_BUSY", "desktop is reconnecting to apply its policy; retry");
     if (!valid_tools_call)
         return fail(req.id, "BAD_REQUEST", "only tools/call is served over the link");
     auto deny = [&](const std::string& code, const std::string& msg) {
@@ -779,7 +772,7 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
         bool saw_skew = false;
         bool saw_non_skew = false;
         if (!apply_control_frame(*rd, &saw_skew, &saw_non_skew)) {
-            if (saw_non_skew && (cfg_.require_signed_control || !rd->trail_sig.empty() || !rd->policy_sig.empty())) {
+            if (saw_non_skew) {
                 spdlog::warn("handshake: ready control frame failed verification (fail-closed)");
                 throw Error("handshake: ready control frame signature verification failed");
             }
@@ -804,12 +797,14 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
         if (f->t == proto::TReq) {
             if (active_ >= 32) { ws->send_text(fail(f->id, "SERVER_BUSY", "desktop agent is busy").dump()); continue; }
             auto cancelled = std::make_shared<std::atomic<bool>>(false);
+            bool inserted = false;
             {
                 std::lock_guard<std::mutex> l(mu_);
-                if (!inflight_.emplace(f->id, cancelled).second) {
-                    ws->send_text(fail(f->id, "SERVER_BUSY", "duplicate active request id").dump());
-                    continue;
-                }
+                inserted = inflight_.emplace(f->id, cancelled).second;
+            }
+            if (!inserted) {
+                ws->send_text(fail(f->id, "SERVER_BUSY", "duplicate active request id").dump());
+                continue;
             }
             active_++;
             // Capture shared_ptr<Core> and shared_ptr<WsClient> by value so detached workers can never UAF.
@@ -833,6 +828,11 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
                     // also after a cancel: a gateway that waits for it learns which steps ran; others ignore the late reply
                     w->send_text(o.res.dump());
                     for (auto& t : o.trail) w->send_text(t.dump());  // the record follows the answer
+                    // After replying SERVER_BUSY on a recovered clock, close to reconnect and fetch pending controls.
+                    if (self->ready_control_pending_.load() && self->clock_skew_.load() == 0) {
+                        spdlog::info("reconnecting link to apply pending ready control frames after clock recovery");
+                        w->close();
+                    }
                 } catch (const std::exception& e) {
                     spdlog::warn("request handler failed ({}): {}", f.id, e.what());
                     w->send_text(fail(f.id, "LOCAL_ERROR", "desktop failed to process request").dump());
@@ -845,7 +845,9 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
             std::lock_guard<std::mutex> l(mu_);
             if (auto i = inflight_.find(f->id); i != inflight_.end()) *i->second = true;
         } else if (f->t == proto::TTrail || f->t == proto::TPolicy) {
-            apply_control_frame(*f, nullptr);
+            bool saw_skew = false;
+            apply_control_frame(*f, &saw_skew, nullptr);
+            if (saw_skew) ready_control_pending_ = true;
         } else if (f->t == proto::TGoaway) {
             spdlog::info("gateway asked to reconnect ({})", f->kind);
             ws->close();
