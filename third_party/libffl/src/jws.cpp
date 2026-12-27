@@ -10,6 +10,25 @@ namespace ffy::jws {
 namespace {
 namespace dz = datazoo::link::core;
 using json = nlohmann::json;
+
+// Preserve Fairyfly's ±2^53 safe-integer check so upgraded gateways never sign arguments
+// (e.g., 2^53+2) that N-1 ffl.v1 desktops reject during RFC 8785 JCS verification.
+void check_jcs_safe_integers(const json& v) {
+    constexpr int64_t kMaxSafeInt = int64_t(1) << 53;
+    constexpr uint64_t kMaxSafeUint = uint64_t(1) << 53;
+    if (v.is_number_unsigned()) {
+        if (v.get<uint64_t>() > kMaxSafeUint)
+            throw Error("jcs: integer outside IEEE 754 binary64 safe range");
+    } else if (v.is_number_integer()) {
+        const int64_t n = v.get<int64_t>();
+        if (n < -kMaxSafeInt || n > kMaxSafeInt)
+            throw Error("jcs: integer outside IEEE 754 binary64 safe range");
+    } else if (v.is_array()) {
+        for (const auto& el : v) check_jcs_safe_integers(el);
+    } else if (v.is_object()) {
+        for (auto it = v.begin(); it != v.end(); ++it) check_jcs_safe_integers(it.value());
+    }
+}
 }  // namespace
 
 std::string Token::str(const char* header_key) const {
@@ -29,6 +48,7 @@ std::optional<nlohmann::json> parse_strict_nothrow(std::string_view text, size_t
 }
 
 std::string jcs_canonical(const nlohmann::json& value) {
+    check_jcs_safe_integers(value);
     try {
         return dz::canonicalize_json(value);
     } catch (const dz::Error& e) {

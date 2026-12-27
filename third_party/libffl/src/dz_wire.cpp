@@ -146,18 +146,25 @@ uint64_t StreamIdMap::get_or_assign_odd(const std::string& req_id) {
     return sid;
 }
 
-void StreamIdMap::bind(const std::string& req_id, uint64_t stream_id) {
-    if (req_id.empty() || stream_id == 0) return;
+bool StreamIdMap::bind(const std::string& req_id, uint64_t stream_id) {
+    if (req_id.empty() || req_id.size() > kMaxIdBytes || stream_id == 0) return false;
     std::lock_guard<std::mutex> l(mu_);
-    if (auto it = id_to_stream_.find(req_id); it != id_to_stream_.end() && it->second != stream_id) {
-        stream_to_id_.erase(it->second);
+    auto existing_id = id_to_stream_.find(req_id);
+    auto existing_st = stream_to_id_.find(stream_id);
+    if (existing_id == id_to_stream_.end() && existing_st == stream_to_id_.end() &&
+        id_to_stream_.size() >= kMaxTrackedStreams) {
+        return false;
     }
-    if (auto it = stream_to_id_.find(stream_id); it != stream_to_id_.end() && it->second != req_id) {
-        id_to_stream_.erase(it->second);
+    if (existing_id != id_to_stream_.end() && existing_id->second != stream_id) {
+        stream_to_id_.erase(existing_id->second);
+    }
+    if (existing_st != stream_to_id_.end() && existing_st->second != req_id) {
+        id_to_stream_.erase(existing_st->second);
     }
     id_to_stream_[req_id] = stream_id;
     stream_to_id_[stream_id] = req_id;
     if ((stream_id % 2) == 1 && stream_id >= next_odd_) next_odd_ = stream_id + 2;
+    return true;
 }
 
 std::optional<uint64_t> StreamIdMap::find_stream(const std::string& req_id) const {
@@ -180,14 +187,36 @@ void StreamIdMap::erase_req(const std::string& req_id) {
         stream_to_id_.erase(it->second);
         id_to_stream_.erase(it);
     }
+    shot_seqs_.erase(req_id + "\nbefore");
+    shot_seqs_.erase(req_id + "\nafter");
 }
 
 void StreamIdMap::erase_stream(uint64_t stream_id) {
     std::lock_guard<std::mutex> l(mu_);
     if (auto it = stream_to_id_.find(stream_id); it != stream_to_id_.end()) {
-        id_to_stream_.erase(it->second);
+        const std::string rid = it->second;
+        id_to_stream_.erase(rid);
         stream_to_id_.erase(it);
+        shot_seqs_.erase(rid + "\nbefore");
+        shot_seqs_.erase(rid + "\nafter");
     }
+}
+
+uint32_t StreamIdMap::next_shot_seq(const std::string& req_id, const std::string& kind) {
+    std::lock_guard<std::mutex> l(mu_);
+    const std::string key = req_id + "\n" + kind;
+    auto it = shot_seqs_.find(key);
+    if (it == shot_seqs_.end()) {
+        if (shot_seqs_.size() >= kMaxTrackedStreams) return 0;
+        shot_seqs_[key] = 1;
+        return 0;
+    }
+    return it->second++;
+}
+
+void StreamIdMap::clear_shot_seq(const std::string& req_id, const std::string& kind) {
+    std::lock_guard<std::mutex> l(mu_);
+    shot_seqs_.erase(req_id + "\n" + kind);
 }
 
 size_t StreamIdMap::size() const {
@@ -236,9 +265,27 @@ std::vector<dz::Frame> to_datazoo_frames(const proto::Frame& f, StreamIdMap& str
         return frames;
     }
     if (f.t == proto::TCatalog) {
-        out.type = dz::FrameType::Catalog;
-        out.catalog = f.tools;
-        frames.push_back(std::move(out));
+        const std::string raw = f.tools.dump();
+        if (raw.size() <= kMaxRawSliceBytes) {
+            out.type = dz::FrameType::Catalog;
+            out.catalog = f.tools;
+            frames.push_back(std::move(out));
+            return frames;
+        }
+        if (raw.size() > kMaxCatalogBytes) return frames;  // caller treats empty as publish failure
+        uint32_t seq = 0;
+        for (size_t off = 0; off < raw.size(); off += kMaxRawSliceBytes, seq++) {
+            const size_t n = std::min(kMaxRawSliceBytes, raw.size() - off);
+            dz::Frame ch;
+            ch.type = dz::FrameType::Event;
+            ch.stream_id = kControlEventStreamId;
+            ch.id = "cat";
+            ch.seq = seq;
+            ch.event_kind = "ffy_catalog";
+            ch.eof = (off + n >= raw.size());
+            ch.payload_b64 = b64_bytes(std::string_view(raw).substr(off, n));
+            frames.push_back(std::move(ch));
+        }
         return frames;
     }
     if (f.t == proto::TReq) {
@@ -326,23 +373,25 @@ std::vector<dz::Frame> to_datazoo_frames(const proto::Frame& f, StreamIdMap& str
         // Decode screenshot base64 once and slice raw bytes into <= 160 KiB frames (no double-base64 bloat!).
         std::string raw_png;
         try { raw_png = b64std_decode(f.data); } catch (const std::exception&) { return frames; }
+        if (raw_png.empty()) return frames;
         const uint64_t sid = f.id.empty() ? kControlEventStreamId : streams.get_or_assign_odd(f.id);
         const size_t total = raw_png.size();
-        uint32_t seq = static_cast<uint32_t>(std::max(0, f.seq));
         size_t off = 0;
         do {
             const size_t n = std::min(kMaxRawSliceBytes, total - off);
+            const bool is_last = (off + n >= total) && f.last;
             dz::Frame sh;
             sh.type = dz::FrameType::Event;
             sh.stream_id = sid;
             sh.id = f.id;
-            sh.seq = seq++;
+            sh.seq = streams.next_shot_seq(f.id, f.kind);
             sh.event_kind = "ffy_shot";
-            sh.eof = (off + n >= total) && f.last;
+            sh.eof = is_last;
             sh.reason = f.kind;  // "before" | "after"
             sh.payload_b64 = b64_bytes(std::string_view(raw_png).substr(off, n));
             frames.push_back(std::move(sh));
             off += n;
+            if (is_last) streams.clear_shot_seq(f.id, f.kind);
         } while (off < total);
         return frames;
     }
@@ -366,18 +415,27 @@ std::vector<dz::Frame> to_datazoo_frames(const proto::Frame& f, StreamIdMap& str
     return frames;
 }
 
+void Reassembler::release_bytes(size_t n) noexcept {
+    total_bytes_ = (total_bytes_ >= n) ? (total_bytes_ - n) : 0;
+}
+
 void Reassembler::drop_stream(uint64_t key) {
     if (auto it = pending_.find(key); it != pending_.end()) {
-        if (total_bytes_ >= it->second.buf.size()) total_bytes_ -= it->second.buf.size();
-        else total_bytes_ = 0;
+        release_bytes(it->second.accounted());
         pending_.erase(it);
     }
 }
 
-void Reassembler::drop_shots_for(const std::string& req_id) {
-    if (req_id.empty()) return;
-    shot_state_.erase(req_id + "\nbefore");
-    shot_state_.erase(req_id + "\nafter");
+void Reassembler::drop_catalog(const std::string& key) {
+    if (auto it = pending_catalogs_.find(key); it != pending_catalogs_.end()) {
+        release_bytes(it->first.size() + it->second.buf.size());
+        pending_catalogs_.erase(it);
+    }
+}
+
+bool Reassembler::has_active_shots(const std::string& req_id) const {
+    if (req_id.empty()) return false;
+    return shot_state_.count(req_id + "\nbefore") > 0 || shot_state_.count(req_id + "\nafter") > 0;
 }
 
 std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
@@ -388,9 +446,11 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
         if (protocol_error) *protocol_error = true;
         return std::nullopt;
     };
+    if (dzf.id.size() > kMaxIdBytes || dzf.reason.size() > kMaxReasonBytes) return fail();
     proto::Frame out;
     switch (dzf.type) {
         case dz::FrameType::Hello:
+            if (role_ == Role::Desktop) return fail();
             if (!dzf.proto.empty() && dzf.proto != dz::kProtoVersion) return fail();
             out.t = proto::THello;
             out.proto = proto::kVersion;
@@ -401,14 +461,17 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             out.caps = dzf.caps;
             return out;
         case dz::FrameType::Challenge:
+            if (role_ == Role::Gateway) return fail();
             out.t = proto::TChallenge;
             out.nonce_g = dzf.nonce_g;
             return out;
         case dz::FrameType::Proof:
+            if (role_ == Role::Desktop) return fail();
             out.t = proto::TProof;
             out.sig = dzf.sig;
             return out;
         case dz::FrameType::Ready:
+            if (role_ == Role::Gateway) return fail();
             out.t = proto::TReady;
             out.session = dzf.link_session_id;
             out.caps = dzf.caps;
@@ -425,18 +488,21 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             }
             return out;
         case dz::FrameType::Catalog:
+            if (role_ == Role::Desktop) return fail();
             out.t = proto::TCatalog;
             out.tools = dzf.catalog;
             return out;
         case dz::FrameType::Req: {
+            if (role_ == Role::Gateway) return fail();
             if (!dzf.channel.empty() && dzf.channel != "mcp") return fail();
             if (dzf.id.empty() || dzf.stream_id == 0 || (dzf.stream_id % 2) == 0) return fail();
             if (pending_.count(dzf.stream_id)) return fail();
             auto raw = decode_b64(dzf.payload_b64);
             if (!raw) return fail();
-            streams.bind(dzf.id, dzf.stream_id);
+            if (!streams.bind(dzf.id, dzf.stream_id)) return fail();
             if (dzf.eof) return finish_req(dzf.id, dzf.assertion, dzf.deadline_ms, *raw, protocol_error);
-            if (pending_.size() >= kMaxTrackedStreams || total_bytes_ + raw->size() > kMaxReassembledBytes)
+            const size_t add = dzf.id.size() + dzf.assertion.size() + dzf.channel.size() + raw->size();
+            if (pending_.size() >= kMaxTrackedStreams || total_bytes_ + add > kMaxReassembledBytes)
                 return fail();
             PendingStream ps;
             ps.type = dz::FrameType::Req;
@@ -446,28 +512,35 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             ps.deadline_ms = dzf.deadline_ms;
             ps.next_seq = 1;
             ps.buf = std::move(*raw);
-            total_bytes_ += ps.buf.size();
+            total_bytes_ += ps.accounted();
             pending_[dzf.stream_id] = std::move(ps);
             return std::nullopt;
         }
         case dz::FrameType::Res: {
+            if (role_ == Role::Desktop) return fail();
             if (pending_.count(dzf.stream_id)) return fail();
+            auto mapped = streams.find_req_id(dzf.stream_id);
+            if (role_ == Role::Gateway) {
+                if (!mapped) return fail();
+                if (!dzf.id.empty() && dzf.id != *mapped) return fail();
+            }
             auto raw = decode_b64(dzf.payload_b64);
             if (!raw) return fail();
-            const std::string rid = dzf.id.empty() ? streams.find_req_id(dzf.stream_id).value_or("") : dzf.id;
-            if (!rid.empty() && dzf.stream_id != 0) streams.bind(rid, dzf.stream_id);
+            const std::string rid = dzf.id.empty() ? mapped.value_or("") : dzf.id;
+            if (!rid.empty() && dzf.stream_id != 0 && !streams.bind(rid, dzf.stream_id)) return fail();
             if (dzf.eof) {
                 streams.erase_req(rid);
                 return finish_res(rid, *raw, protocol_error);
             }
-            if (pending_.size() >= kMaxTrackedStreams || total_bytes_ + raw->size() > kMaxReassembledBytes)
+            const size_t add = rid.size() + raw->size();
+            if (pending_.size() >= kMaxTrackedStreams || total_bytes_ + add > kMaxReassembledBytes)
                 return fail();
             PendingStream ps;
             ps.type = dz::FrameType::Res;
             ps.req_id = rid;
             ps.next_seq = 1;
             ps.buf = std::move(*raw);
-            total_bytes_ += ps.buf.size();
+            total_bytes_ += ps.accounted();
             pending_[dzf.stream_id] = std::move(ps);
             return std::nullopt;
         }
@@ -480,7 +553,7 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             }
             auto raw = decode_b64(dzf.payload_b64);
             if (!raw || total_bytes_ + raw->size() > kMaxReassembledBytes ||
-                it->second.buf.size() + raw->size() > kMaxReassembledBytes) {
+                it->second.accounted() + raw->size() > kMaxReassembledBytes) {
                 drop_stream(dzf.stream_id);
                 return fail();
             }
@@ -489,8 +562,7 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             it->second.next_seq++;
             if (!dzf.eof) return std::nullopt;
             PendingStream done = std::move(it->second);
-            if (total_bytes_ >= done.buf.size()) total_bytes_ -= done.buf.size();
-            else total_bytes_ = 0;
+            release_bytes(done.accounted());
             pending_.erase(it);
             if (done.type == dz::FrameType::Req)
                 return finish_req(done.req_id, done.assertion, done.deadline_ms, done.buf, protocol_error);
@@ -498,46 +570,103 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             return finish_res(done.req_id, done.buf, protocol_error);
         }
         case dz::FrameType::Cancel: {
+            if (role_ == Role::Gateway) return fail();
             out.t = proto::TCancel;
             out.id = dzf.id.empty() ? streams.find_req_id(dzf.stream_id).value_or("") : dzf.id;
             drop_stream(dzf.stream_id);
-            drop_shots_for(out.id);
             return out;
         }
         case dz::FrameType::CancelAck: {
+            if (role_ == Role::Desktop) return fail();
             out.t = kTypeCancelAck;
             out.id = dzf.id.empty() ? streams.find_req_id(dzf.stream_id).value_or("") : dzf.id;
             out.kind = dzf.cancel_state;
-            drop_stream(dzf.stream_id);
-            drop_shots_for(out.id);
-            streams.erase_stream(dzf.stream_id);
-            if (!out.id.empty()) streams.erase_req(out.id);
+            // Never drop active pending_/shot_state_ on CancelAck: workers still emit Res and Trail
+            // frames after cancellation, so dropping mid-chunk would break the whole WebSocket link.
+            if (out.kind == "already_done" && !pending_.count(dzf.stream_id) && !has_active_shots(out.id)) {
+                streams.erase_stream(dzf.stream_id);
+                if (!out.id.empty()) streams.erase_req(out.id);
+            }
             return out;
         }
         case dz::FrameType::Event: {
             auto raw = decode_b64(dzf.payload_b64);
             if (!raw) return fail();
+            if (dzf.event_kind == "ffy_catalog") {
+                if (role_ == Role::Desktop) return fail();
+                const std::string ckey = dzf.id.empty() ? std::string("cat") : dzf.id;
+                if (raw->empty() || raw->size() > kMaxRawSliceBytes) {
+                    drop_catalog(ckey);
+                    return fail();
+                }
+                auto it = pending_catalogs_.find(ckey);
+                if (it == pending_catalogs_.end()) {
+                    if (dzf.seq != 0 || pending_catalogs_.size() >= 4 || raw->size() > kMaxCatalogBytes ||
+                        total_bytes_ + ckey.size() + raw->size() > kMaxReassembledBytes) {
+                        return fail();
+                    }
+                    if (dzf.eof) {
+                        auto parsed = jws::parse_strict_nothrow(*raw);
+                        if (!parsed || !parsed->is_array()) return fail();
+                        out.t = proto::TCatalog;
+                        out.tools = std::move(*parsed);
+                        return out;
+                    }
+                    PendingCatalog pc;
+                    pc.next_seq = 1;
+                    pc.buf = std::move(*raw);
+                    total_bytes_ += ckey.size() + pc.buf.size();
+                    pending_catalogs_[ckey] = std::move(pc);
+                    return std::nullopt;
+                }
+                if (dzf.seq != it->second.next_seq || it->second.buf.size() + raw->size() > kMaxCatalogBytes ||
+                    total_bytes_ + raw->size() > kMaxReassembledBytes) {
+                    drop_catalog(ckey);
+                    return fail();
+                }
+                it->second.buf.append(*raw);
+                total_bytes_ += raw->size();
+                it->second.next_seq++;
+                if (!dzf.eof) return std::nullopt;
+                std::string full = std::move(it->second.buf);
+                release_bytes(it->first.size() + full.size());
+                pending_catalogs_.erase(it);
+                auto parsed = jws::parse_strict_nothrow(full);
+                if (!parsed || !parsed->is_array()) return fail();
+                out.t = proto::TCatalog;
+                out.tools = std::move(*parsed);
+                return out;
+            }
             if (dzf.event_kind == "ffy_shot") {
+                if (role_ == Role::Desktop) return fail();
                 // Stream each <= kMaxRawSliceBytes slice straight through as a proto::TShot so
                 // Trail::Receiver::on() never sees a single frame larger than proto::kShotChunkBytes.
                 const std::string rid = dzf.id.empty() ? streams.find_req_id(dzf.stream_id).value_or("") : dzf.id;
+                if (rid.empty()) return fail();
                 const std::string skey = rid + "\n" + dzf.reason;
                 auto it = shot_state_.find(skey);
                 if (it == shot_state_.end()) {
                     if (shot_state_.size() >= kMaxTrackedStreams) return fail();
-                    if (raw->empty() || raw->size() > kMaxRawSliceBytes || raw->size() > proto::kShotMaxBytes)
+                    if (dzf.seq != 0 || raw->empty() || raw->size() > kMaxRawSliceBytes ||
+                        raw->size() > proto::kShotMaxBytes) {
                         return fail();
+                    }
+                    if (!dzf.eof && total_bytes_ + skey.size() > kMaxReassembledBytes) return fail();
                     out.t = proto::TShot;
                     out.id = rid;
                     out.kind = dzf.reason;
                     out.seq = 0;
                     out.last = dzf.eof;
                     out.data = dzf.payload_b64;
-                    if (!dzf.eof) shot_state_[skey] = PendingShot{1, raw->size()};
+                    if (!dzf.eof) {
+                        total_bytes_ += skey.size();
+                        shot_state_[skey] = PendingShot{1, raw->size(), skey.size()};
+                    }
                     return out;
                 }
-                if (raw->empty() || raw->size() > kMaxRawSliceBytes ||
+                if (dzf.seq != it->second.next_seq || raw->empty() || raw->size() > kMaxRawSliceBytes ||
                     it->second.total_bytes + raw->size() > proto::kShotMaxBytes) {
+                    release_bytes(it->second.key_bytes);
                     shot_state_.erase(it);
                     return fail();
                 }
@@ -548,12 +677,16 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
                 out.last = dzf.eof;
                 out.data = dzf.payload_b64;
                 it->second.total_bytes += raw->size();
-                if (dzf.eof) shot_state_.erase(it);
+                if (dzf.eof) {
+                    release_bytes(it->second.key_bytes);
+                    shot_state_.erase(it);
+                }
                 return out;
             }
             auto body = parse_json_obj(*raw);
             if (!body) return fail();
             if (dzf.event_kind == "ffy_trail") {
+                if (role_ == Role::Gateway) return fail();
                 out.t = proto::TTrail;
                 if (body->contains("trail")) out.trail = (*body)["trail"];
                 if (body->contains("trail_sig") && (*body)["trail_sig"].is_string())
@@ -561,6 +694,7 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
                 return out;
             }
             if (dzf.event_kind == "ffy_policy") {
+                if (role_ == Role::Gateway) return fail();
                 out.t = proto::TPolicy;
                 if (body->contains("policy")) out.policy = (*body)["policy"];
                 if (body->contains("policy_sig") && (*body)["policy_sig"].is_string())
@@ -568,6 +702,7 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
                 return out;
             }
             if (dzf.event_kind == "ffy_step") {
+                if (role_ == Role::Desktop) return fail();
                 out.t = proto::TStep;
                 out.id = dzf.id.empty() ? streams.find_req_id(dzf.stream_id).value_or("") : dzf.id;
                 if (body->contains("step")) out.step = (*body)["step"];
@@ -587,6 +722,7 @@ std::optional<proto::Frame> Reassembler::ingest(const dz::Frame& dzf,
             out.t = proto::TPong;
             return out;
         case dz::FrameType::Goaway:
+            if (role_ == Role::Gateway) return fail();
             out.t = proto::TGoaway;
             out.kind = dzf.reason;
             out.retry_after_ms = dzf.retry_after_ms;

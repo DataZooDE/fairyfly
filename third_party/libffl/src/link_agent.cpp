@@ -709,11 +709,13 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
     std::shared_ptr<WsClient> ws = WsClient::connect(st_.link_url, cfg_.subprotocol, 15000);
     const bool dz_mode = (ws->subprotocol() == datazoo::link::core::kSubprotocol);
     auto dz_streams = std::make_shared<dz_wire::StreamIdMap>();
-    dz_wire::Reassembler dz_reasm;
+    dz_wire::Reassembler dz_reasm(dz_wire::Role::Desktop);
     auto send_frame = [ws, dz_mode, dz_streams](const proto::Frame& f) -> bool {
         if (!dz_mode) return ws->send_text(f.dump());
         try {
-            for (const auto& w : dz_wire::encode_wire(f, *dz_streams)) {
+            auto encoded = dz_wire::encode_wire(f, *dz_streams);
+            if (encoded.empty()) return false;
+            for (const auto& w : encoded) {
                 if (!ws->send_text(w)) return false;
             }
             return true;
@@ -809,7 +811,7 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
         proto::Frame cf;
         cf.t = proto::TCatalog;
         { std::lock_guard<std::mutex> l(mu_); cf.tools = local_tools_; }
-        send_frame(cf);
+        if (!send_frame(cf)) spdlog::warn("failed to publish tool catalog ({} tools)", cf.tools.is_array() ? cf.tools.size() : 0);
     }
 
     while (auto msg = ws->read(8u << 20)) {
@@ -825,7 +827,11 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
             continue;
         }
         if (f->t == proto::TReq) {
-            if (active_ >= 32) { send_frame(fail(f->id, "SERVER_BUSY", "desktop agent is busy")); continue; }
+            if (active_ >= 32) {
+                send_frame(fail(f->id, "SERVER_BUSY", "desktop agent is busy"));
+                if (dz_mode) dz_streams->erase_req(f->id);
+                continue;
+            }
             auto cancelled = std::make_shared<std::atomic<bool>>(false);
             bool inserted = false;
             {
@@ -856,7 +862,9 @@ bool Agent::Core::session(const std::atomic<bool>& stop) {
                 auto send_w = [w, dz_mode, dz_streams](const proto::Frame& out) -> bool {
                     if (!dz_mode) return w->send_text(out.dump());
                     try {
-                        for (const auto& raw : dz_wire::encode_wire(out, *dz_streams)) {
+                        auto encoded = dz_wire::encode_wire(out, *dz_streams);
+                        if (encoded.empty()) return false;
+                        for (const auto& raw : encoded) {
                             if (!w->send_text(raw)) return false;
                         }
                         return true;
